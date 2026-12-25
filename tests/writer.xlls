@@ -1,0 +1,123 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../lib/slice.xlls" { @slice.from }
+&import "../lib/reader.xlls" { %Reader, @reader.from, @reader.byte, @reader.le16, @reader.empty }
+&import "../lib/writer.xlls" {
+	%Writer, @writer.from, @writer.remaining, @writer.full,
+	@writer.byte, @writer.le16, @writer.be16, @writer.le32, @writer.be32, @writer.le64, @writer.be64
+}
+
+declare i32 @memcmp(ptr, ptr, i64)
+
+; At position one a view of width bytes has one byte too little available.
+define private %Writer @test.short(ptr(i8) %buf, i64 %width) {
+	store [10 x i8] c"\55\55\55\55\55\55\55\55\55\55", ptr %buf, align 1
+	~w: %Writer = @writer.from(@slice.from(%buf, %width))
+	~w/pos = 1
+	&ret ~w
+}
+
+; Check every sentinel before extending the view by exactly one byte for retry.
+define private i1 @test.extend(&ref %Writer ~w) {
+	&try icmp eq i64 ~w/pos, 1
+	&try icmp eq i32 &(@memcmp(~w/bytes/data, &z"\55\55\55\55\55\55\55\55\55\55", 10)), 0
+	~w/bytes/len = add i64 ~w/bytes/len, 1
+	&ret true
+}
+
+; Compare the full buffer, including the prefix and all trailing guards.
+define private i1 @test.exact(%Writer %w, ptr %expected) {
+	&try icmp eq i64 %w/pos, %w/bytes/len
+	&try @writer.full(%w)
+	&ret icmp eq i32 &(@memcmp(%w/bytes/data, %expected, 10)), 0
+}
+
+; Each literal vector is independent of the reader and the load helpers.
+define private i1 @test.widths() {
+	%buf = alloca [10 x i8], align 8
+	~w: %Writer
+
+	~w = @test.short(%buf, 1)
+	&try !@writer.byte(~w, u0x81)
+	&try @test.extend(~w)
+	&try @writer.byte(~w, u0x81)
+	&try @test.exact(~w, &z"\55\81\55\55\55\55\55\55\55\55")
+
+	~w = @test.short(%buf, 2)
+	&try !@writer.le16(~w, u0xFC91)
+	&try @test.extend(~w)
+	&try @writer.le16(~w, u0xFC91)
+	&try @test.exact(~w, &z"\55\91\FC\55\55\55\55\55\55\55")
+
+	~w = @test.short(%buf, 2)
+	&try !@writer.be16(~w, u0xFC91)
+	&try @test.extend(~w)
+	&try @writer.be16(~w, u0xFC91)
+	&try @test.exact(~w, &z"\55\FC\91\55\55\55\55\55\55\55")
+
+	~w = @test.short(%buf, 4)
+	&try !@writer.le32(~w, u0xFC018027)
+	&try @test.extend(~w)
+	&try @writer.le32(~w, u0xFC018027)
+	&try @test.exact(~w, &z"\55\27\80\01\FC\55\55\55\55\55")
+
+	~w = @test.short(%buf, 4)
+	&try !@writer.be32(~w, u0xFC018027)
+	&try @test.extend(~w)
+	&try @writer.be32(~w, u0xFC018027)
+	&try @test.exact(~w, &z"\55\FC\01\80\27\55\55\55\55\55")
+
+	~w = @test.short(%buf, 8)
+	&try !@writer.le64(~w, u0xFC018027190054B2)
+	&try @test.extend(~w)
+	&try @writer.le64(~w, u0xFC018027190054B2)
+	&try @test.exact(~w, &z"\55\B2\54\00\19\27\80\01\FC\55")
+
+	~w = @test.short(%buf, 8)
+	&try !@writer.be64(~w, u0xFC018027190054B2)
+	&try @test.extend(~w)
+	&try @writer.be64(~w, u0xFC018027190054B2)
+	&try @test.exact(~w, &z"\55\FC\01\80\27\19\00\54\B2\55")
+	&ret true
+}
+
+; A failed write between two successful writes preserves the committed prefix.
+define private i1 @test.sequence() {
+	~w: %Writer = zeroinitializer
+	&try !@writer.byte(~w, 0)
+	&try icmp eq i64 ~w/pos, 0
+	~data: [3 x i8] = [i8 85, i8 85, i8 85]
+	~w = @writer.from(@slice.from(&addr(~data[0]), &len(~data)))
+	&try @writer.byte(~w, 42)
+	&try icmp eq i64 &(@writer.remaining(~w)), 2
+	&try !@writer.be32(~w, -1)
+	&try icmp eq i64 ~w/pos, 1
+	&try icmp eq i32 &(@memcmp(&addr(~data[0]), &z"\2A\55\55", 3)), 0
+	&try @writer.le16(~w, 0)
+	&try icmp eq i64 ~w/pos, 3
+	&try !@writer.byte(~w, 1)
+	&try icmp eq i64 ~w/pos, 3
+	; A reader may borrow the committed bytes through a protected copy.
+	~r: %Reader = @reader.from(~w/bytes)
+	&if %first = @reader.byte(~r) {
+		&try icmp eq i8 %first, 42
+	} &else { &ret false }
+	&if %second = @reader.le16(~r) {
+		&try icmp eq i16 %second, 0
+	} &else { &ret false }
+	&try @reader.empty(~r)
+	; An invalid position must not wrap into an apparently large capacity.
+	~w/pos = -1
+	&try @writer.full(~w)
+	&try !@writer.byte(~w, 1)
+	&try icmp eq i64 ~w/pos, -1
+	&ret icmp eq i32 &(@memcmp(&addr(~data[0]), &z"\2A\00\00", 3)), 0
+}
+
+; Report the first failing group by exit status.
+define i32 @main() {
+	&if !@test.widths() { &ret 1 }
+	&if !@test.sequence() { &ret 2 }
+	&ret 0
+}
