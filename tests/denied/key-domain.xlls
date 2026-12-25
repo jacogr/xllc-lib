@@ -1,0 +1,15 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/integer.xlls" { @i32.hash, @i32.equal }
+&import "../../lib/key.xlls" { %Key }
+
+%Slot = &alias(distinct) i32
+%Command = &enum i32 { Read = 0 }
+&impl %Key for %Slot { hash = @i32.hash, equal = @i32.equal }
+&impl %Key for %Command { hash = @i32.hash, equal = @i32.equal }
+
+; Identical implementation targets do not make the domains interchangeable.
+define i1 @denied(&const %Command ~command, &const %Slot ~slot) {
+	&ret ~command.equal(~slot)
+}

@@ -1,0 +1,51 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../lib/integer.xlls" { @i32.hash, @i32.equal }
+&import "../lib/key.xlls" { %Key, @key.lookup }
+&import "../lib/slice.xlls" { %Slice, @slice.from }
+
+%Slot = &alias(distinct) i32
+%Command = &enum i32 { Read = 0, Write = 1, Flush = 2 }
+
+&impl %Key for %Slot { hash = @i32.hash, equal = @i32.equal }
+&impl %Key for %Command { hash = @i32.hash, equal = @i32.equal }
+
+; A high-bit key maps to slot one. A different key with that index must miss.
+define private i1 @test.slots() {
+	~high: %Slot = -1
+	~other: %Slot = 1
+	&try icmp eq i64 &(~high.hash()), 4294967295
+	&try !%Key::equal(~high, ~other)
+	~empty: %Slice(&const %Slot) = zeroinitializer
+	&if %bad = @key.lookup(~empty, ~high) { &ret false }
+	~tags: [2 x %Slot] = zeroinitializer
+	~tags[1] = ~high
+	%table = @slice.from<&const %Slot>(&addr(~tags[0]), &len(~tags))
+	&if %collision = @key.lookup(%table, ~other) { &ret false }
+	&if %hit = @key.lookup(%table, ~high) { &ret icmp eq i64 %hit, 1 }
+	&ret false
+}
+
+; The same lookup works for an explicitly delegated enum, including index zero.
+define private i1 @test.commands() {
+	~read: %Command = &Command::Read
+	~write: %Command = &Command::Write
+	~flush: %Command = &Command::Flush
+	&try icmp eq i64 &(%Key::hash(~write)), 1
+	&try !~read.equal(~write)
+	~tags: [2 x %Command] = zeroinitializer
+	~tags[0] = ~read
+	~tags[1] = ~write
+	%table = @slice.from<&const %Command>(&addr(~tags[0]), &len(~tags))
+	&if %collision = @key.lookup(%table, ~flush) { &ret false }
+	&if %hit = @key.lookup(%table, ~read) { &ret icmp eq i64 %hit, 0 }
+	&ret false
+}
+
+; Distinguish the two nominal callers by exit status.
+define i32 @main() {
+	&if !@test.slots() { &ret 1 }
+	&if !@test.commands() { &ret 2 }
+	&ret 0
+}
