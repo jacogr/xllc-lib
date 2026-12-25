@@ -1,0 +1,12 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; Preserve all 32 bits as an unsigned slot hash.
+define i64 @i32.hash(i32 %value) {
+	&ret zext i32 %value to i64
+}
+
+; Compare the two integer representations without changing either key.
+define i1 @i32.equal(i32 %left, i32 %right) {
+	&ret icmp eq i32 %left, %right
+}

@@ -1,0 +1,22 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "slice.xlls" { %Slice }
+
+; Equal keys must have equal hashes. A matching hash alone is insufficient.
+%Key = &trait {
+	i64 @hash(&const Self),
+	i1 @equal(&const Self, &const Self)
+}
+
+; Look up a key in a direct-mapped table of initialized tags. Each resident
+; key occupies hash(key) modulo len. A collision with another key is a miss.
+&generic K: %Key
+define ?i64 @key.lookup(%Slice(&const K) %tags, &const K ~key) {
+	; Empty tables have no candidate and no valid divisor.
+	&if icmp eq i64 %tags/len, 0 { &none }
+	%index = urem i64 &(~key.hash()), %tags/len
+	; Keep both operands in the caller's key domain.
+	&if !%Key::equal(~key, %tags/data[%index]) { &none }
+	&ret %index
+}

@@ -135,6 +135,37 @@ byte order at optimization time, leaving a byte swap only for the opposite
 order. For example, bytes `81 92` give `0x9281` with `@load.le16` and
 `0x8192` with `@load.be16`.
 
+## Looking up integer keys
+
+`@key.lookup` in `lib/key.xlls` checks one candidate in a direct-mapped
+table. Pass a read-only slice of initialized tags and a key of the same
+type. Each resident tag must occupy `hash(tag) % len`. The lookup returns
+the matching index as `?i64`, including zero. An empty table or a different
+tag at that index returns absence. There is no probing or empty-slot marker.
+
+The `%Key` trait requires `hash` and `equal`. Equal keys must hash alike.
+`lib/integer.xlls` provides two helpers for 32-bit domains. The hash
+zero-extends the bit pattern to `i64` and equality compares all 32 bits.
+Each domain opts in explicitly.
+
+```llvm
+&import "../lib/integer.xlls" { @i32.hash, @i32.equal }
+&import "../lib/key.xlls" { %Key, @key.lookup }
+&import "../lib/slice.xlls" { %Slice }
+
+%Slot = &alias(distinct) i32
+&impl %Key for %Slot { hash = @i32.hash, equal = @i32.equal }
+
+define ?i64 @find(%Slice(&const %Slot) %tags, &const %Slot ~slot) {
+	&ret &try @key.lookup(%tags, ~slot)
+}
+```
+
+The caller still supplies a `%Slot` to both `~slot.equal(~other)` and
+`%Key::equal(~slot, ~other)`. A typed enum can delegate to the same
+helpers while keeping its own key type. See [the lookup fixture](tests/key.xlls)
+for both implementations and collision cases.
+
 ## Run the fixtures
 
 Install a [published xllc nightly](https://github.com/jacogr/xllc/releases/tag/nightly)
