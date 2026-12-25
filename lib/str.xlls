@@ -1,6 +1,7 @@
 ; Copyright (c) 2026 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
+&import "bytes.xlls" { @bytes.equal }
 &import "slice.xlls" { %Bytes }
 
 ; File names and text share a counted byte view, with no encoding requirement.
@@ -8,13 +9,5 @@
 
 ; Compare all bytes including embedded zeroes, without assuming a terminator.
 define i1 @str.equal(%Str %left, %Str %right) {
-	; A shared prefix is insufficient when the byte counts differ.
-	&if icmp ne i64 %left/len, %right/len { &ret false }
-	~i: i64 = 0
-	; Empty views need no readable storage.
-	&while icmp ult i64 ~i, %left/len {
-		&if icmp ne i8 %left/data[~i], %right/data[~i] { &ret false }
-		~i = add i64 ~i, 1
-	}
-	&ret true
+	&ret @bytes.equal(%left/data, %left/len, %right/data, %right/len)
 }

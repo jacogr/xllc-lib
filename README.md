@@ -5,8 +5,21 @@ SPDX-License-Identifier: MIT OR Apache-2.0
 
 # xllc-lib
 
-Optional source libraries for [xllc](https://github.com/jacogr/xllc).
-The compiler can bootstrap without this repository.
+Source libraries for [xllc](https://github.com/jacogr/xllc).
+
+## Counted bytes
+
+`lib/bytes.xlls` has no imports or runtime dependencies. Each range is
+a `ptr(&const i8)` followed by an `i64` byte count. Provide that many
+readable bytes. A zero count permits a null pointer. Embedded zeroes
+are ordinary bytes.
+
+- `@bytes.equal(left, left_len, right, right_len)` returns `i1` and
+  compares both lengths and contents.
+- `@bytes.find_byte(data, len, byte)` takes an `i8` and returns the first
+  zero-based `i64` index or `-1` when absent.
+- `@bytes.hash(data, len)` returns the 64-bit FNV-1a hash. The empty
+  range hashes to the offset basis `0xcbf29ce484222325`.
 
 ## Borrowed slices and strings
 

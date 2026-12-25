@@ -1,0 +1,39 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; Borrow readable byte ranges for the call. A zero count permits a null pointer.
+define i1 @bytes.equal(ptr(&const i8) %left, i64 %left_len, ptr(&const i8) %right, i64 %right_len) {
+	; Reject unequal lengths before reading either range.
+	&if icmp ne i64 %left_len, %right_len { &ret false }
+	~i: i64 = 0
+	; Compare the full payload, including any embedded zero bytes.
+	&while icmp ult i64 ~i, %left_len {
+		&if icmp ne i8 %left[~i], %right[~i] { &ret false }
+		~i = add i64 ~i, 1
+	}
+	&ret true
+}
+
+; Return the first matching byte index or -1 when the byte is absent.
+define i64 @bytes.find_byte(ptr(&const i8) %data, i64 %len, i8 %byte) {
+	~i: i64 = 0
+	; Stop at the supplied boundary even if the backing buffer continues.
+	&while icmp ult i64 ~i, %len {
+		&if icmp eq i8 %data[~i], %byte { &ret ~i }
+		~i = add i64 ~i, 1
+	}
+	&ret -1
+}
+
+; Compute 64-bit FNV-1a modulo 2^64 over exactly len bytes.
+define i64 @bytes.hash(ptr(&const i8) %data, i64 %len) {
+	~hash: i64 = 14695981039346656037
+	~i: i64 = 0
+	; Empty ranges retain the offset basis. Each byte contributes unsigned bits.
+	&while icmp ult i64 ~i, %len {
+		%byte = zext i8 %data[~i] to i64
+		~hash = mul i64 &(xor i64 ~hash, %byte), 1099511628211
+		~i = add i64 ~i, 1
+	}
+	&ret ~hash
+}
