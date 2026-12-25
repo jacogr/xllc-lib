@@ -1,0 +1,93 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../lib/endian.xlls" {
+	@load.byte, @load.le16, @load.be16,
+	@load.le32, @load.be32, @load.le64, @load.be64
+}
+&import "../lib/endian.xlls" {
+	@store.byte, @store.le16, @store.be16,
+	@store.le32, @store.be32, @store.le64, @store.be64
+}
+
+declare i32 @memcmp(ptr, ptr, i64)
+
+@high = private constant [10 x i8] c"\55\81\92\A3\B4\C5\D6\E7\F8\55", align 8
+@zero = private constant [10 x i8] c"\55\00\00\00\00\00\00\00\00\55", align 8
+
+; Decode fixed bytes at offset one without using any store under test.
+define private i1 @test.loads() {
+	%high = getelementptr i8, ptr @high, i64 1
+	%zero = getelementptr i8, ptr @zero, i64 1
+	&try icmp eq i8 &(@load.byte(%high)), u0x81
+	&try icmp eq i8 &(@load.byte(%zero)), 0
+	&try icmp eq i16 &(@load.le16(%high)), u0x9281
+	&try icmp eq i16 &(@load.le16(%zero)), 0
+	&try icmp eq i16 &(@load.be16(%high)), u0x8192
+	&try icmp eq i16 &(@load.be16(%zero)), 0
+	&try icmp eq i32 &(@load.le32(%high)), u0xB4A39281
+	&try icmp eq i32 &(@load.le32(%zero)), 0
+	&try icmp eq i32 &(@load.be32(%high)), u0x8192A3B4
+	&try icmp eq i32 &(@load.be32(%zero)), 0
+	&try icmp eq i64 &(@load.le64(%high)), u0xF8E7D6C5B4A39281
+	&try icmp eq i64 &(@load.le64(%zero)), 0
+	&try icmp eq i64 &(@load.be64(%high)), u0x8192A3B4C5D6E7F8
+	&try icmp eq i64 &(@load.be64(%zero)), 0
+	&ret true
+}
+
+; Compare the entire destination, including both guards, without decoding it.
+define private i1 @test.stores() {
+	%buf = alloca [10 x i8], align 8
+	%dst = getelementptr i8, ptr %buf, i64 1
+
+	store [10 x i8] c"\55\55\55\55\55\55\55\55\55\55", ptr %buf
+	@store.byte(%dst, u0x81)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\81\55\55\55\55\55\55\55\55", 10)), 0
+	@store.byte(%dst, 0)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\00\55\55\55\55\55\55\55\55", 10)), 0
+
+	store [10 x i8] c"\55\55\55\55\55\55\55\55\55\55", ptr %buf
+	@store.le16(%dst, u0xFC91)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\91\FC\55\55\55\55\55\55\55", 10)), 0
+	@store.le16(%dst, 0)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\00\00\55\55\55\55\55\55\55", 10)), 0
+
+	store [10 x i8] c"\55\55\55\55\55\55\55\55\55\55", ptr %buf
+	@store.be16(%dst, u0xFC91)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\FC\91\55\55\55\55\55\55\55", 10)), 0
+	@store.be16(%dst, 0)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\00\00\55\55\55\55\55\55\55", 10)), 0
+
+	store [10 x i8] c"\55\55\55\55\55\55\55\55\55\55", ptr %buf
+	@store.le32(%dst, u0xFC018027)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\27\80\01\FC\55\55\55\55\55", 10)), 0
+	@store.le32(%dst, 0)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\00\00\00\00\55\55\55\55\55", 10)), 0
+
+	store [10 x i8] c"\55\55\55\55\55\55\55\55\55\55", ptr %buf
+	@store.be32(%dst, u0xFC018027)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\FC\01\80\27\55\55\55\55\55", 10)), 0
+	@store.be32(%dst, 0)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\00\00\00\00\55\55\55\55\55", 10)), 0
+
+	store [10 x i8] c"\55\55\55\55\55\55\55\55\55\55", ptr %buf
+	@store.le64(%dst, u0xFC018027190054B2)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\B2\54\00\19\27\80\01\FC\55", 10)), 0
+	@store.le64(%dst, 0)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\00\00\00\00\00\00\00\00\55", 10)), 0
+
+	store [10 x i8] c"\55\55\55\55\55\55\55\55\55\55", ptr %buf
+	@store.be64(%dst, u0xFC018027190054B2)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\FC\01\80\27\19\00\54\B2\55", 10)), 0
+	@store.be64(%dst, 0)
+	&try icmp eq i32 &(@memcmp(%buf, &z"\55\00\00\00\00\00\00\00\00\55", 10)), 0
+	&ret true
+}
+
+; Distinguish decoding and encoding failures by process status.
+define i32 @main() {
+	&if !@test.loads() { &ret 1 }
+	&if !@test.stores() { &ret 2 }
+	&ret 0
+}
