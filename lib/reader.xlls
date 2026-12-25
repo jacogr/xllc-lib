@@ -1,0 +1,82 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "slice.xlls" { %Bytes, @slice.sub }
+&import "endian.xlls" {
+	@load.byte, @load.le16, @load.be16, @load.le32, @load.be32, @load.le64, @load.be64
+}
+
+; Copies share the borrowed bytes but have independent positions.
+%Reader = &struct { bytes: %Bytes, pos: i64 }
+
+; Start at the first byte without taking ownership of the input.
+define %Reader @reader.from(%Bytes %bytes) {
+	~reader: %Reader = zeroinitializer
+	~reader/bytes = %bytes
+	&ret ~reader
+}
+
+; An out-of-range position cannot supply any bytes.
+define i64 @reader.remaining(%Reader %reader) {
+	&if icmp uge i64 %reader/pos, %reader/bytes/len { &ret 0 }
+	&ret sub i64 %reader/bytes/len, %reader/pos
+}
+
+; A zero-length range at the exact end still succeeds.
+define i1 @reader.empty(%Reader %reader) {
+	&ret icmp eq i64 &(@reader.remaining(%reader)), 0
+}
+
+; Check the position and count against the borrowed range without advancing.
+define ?%Bytes @reader.peek(%Reader %reader, i64 %count) {
+	&ret &try @slice.sub(%reader/bytes, %reader/pos, %count)
+}
+
+; The slice check proves pos + count fits before the cursor is changed.
+define ?%Bytes @reader.take(&ref %Reader ~reader, i64 %count) {
+	%part = &try @reader.peek(~reader, %count)
+	~reader/pos = add i64 ~reader/pos, %count
+	&ret %part
+}
+
+; Consume one byte only when available.
+define ?i8 @reader.byte(&ref %Reader ~reader) {
+	%part = &try @reader.take(~reader, 1)
+	&ret @load.byte(%part/data)
+}
+
+; Consume a 16-bit little-endian value only when available.
+define ?i16 @reader.le16(&ref %Reader ~reader) {
+	%part = &try @reader.take(~reader, 2)
+	&ret @load.le16(%part/data)
+}
+
+; Consume a 16-bit big-endian value only when available.
+define ?i16 @reader.be16(&ref %Reader ~reader) {
+	%part = &try @reader.take(~reader, 2)
+	&ret @load.be16(%part/data)
+}
+
+; Consume a 32-bit little-endian value only when available.
+define ?i32 @reader.le32(&ref %Reader ~reader) {
+	%part = &try @reader.take(~reader, 4)
+	&ret @load.le32(%part/data)
+}
+
+; Consume a 32-bit big-endian value only when available.
+define ?i32 @reader.be32(&ref %Reader ~reader) {
+	%part = &try @reader.take(~reader, 4)
+	&ret @load.be32(%part/data)
+}
+
+; Consume a 64-bit little-endian value only when available.
+define ?i64 @reader.le64(&ref %Reader ~reader) {
+	%part = &try @reader.take(~reader, 8)
+	&ret @load.le64(%part/data)
+}
+
+; Consume a 64-bit big-endian value only when available.
+define ?i64 @reader.be64(&ref %Reader ~reader) {
+	%part = &try @reader.take(~reader, 8)
+	&ret @load.be64(%part/data)
+}

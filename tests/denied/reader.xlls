@@ -1,0 +1,12 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/reader.xlls" { %Reader, @reader.take }
+
+; A mutable cursor grants no write access to the borrowed bytes.
+define void @denied(&ref %Reader ~reader) {
+	&if %part = @reader.take(~reader, 1) {
+		%part/data[0] = 0
+	}
+	&ret
+}
