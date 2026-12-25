@@ -1,0 +1,48 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../lib/bytes.xlls" { @bytes.equal, @bytes.find_byte, @bytes.hash }
+
+@input = private constant [5 x i8] c"A\00\FF\80\FF"
+@other = private constant [5 x i8] c"A\00\FF\81\FF"
+
+; A null empty range is never dereferenced.
+define private i1 @test.empty() {
+	&try @bytes.equal(null, 0, @input, 0)
+	&try !@bytes.equal(null, 0, @input, 1)
+	&try icmp eq i64 &(@bytes.find_byte(null, 0, 0)), -1
+	&ret icmp eq i64 &(@bytes.hash(null, 0)), 14695981039346656037
+}
+
+; The first difference follows a zero and a byte with the high bit set.
+define private i1 @test.equal() {
+	&try @bytes.equal(@input, 3, @other, 3)
+	&try !@bytes.equal(@input, 5, @other, 5)
+	&try !@bytes.equal(@input, 3, @other, 2)
+	&ret true
+}
+
+; The count bounds the search and repeated matches return the first index.
+define private i1 @test.find() {
+	&try icmp eq i64 &(@bytes.find_byte(@input, 5, 65)), 0
+	&try icmp eq i64 &(@bytes.find_byte(@input, 5, 0)), 1
+	&try icmp eq i64 &(@bytes.find_byte(@input, 5, 255)), 2
+	&try icmp eq i64 &(@bytes.find_byte(@input, 3, 128)), -1
+	&ret icmp eq i64 &(@bytes.find_byte(@input, 4, 128)), 3
+}
+
+; The standard hello vector excludes the terminator. The binary vector
+; includes both the zero and the final high byte.
+define private i1 @test.hash() {
+	&try icmp eq i64 &(@bytes.hash(&z"hello", 5)), 11831194018420276491
+	&ret icmp eq i64 &(@bytes.hash(@input, 5)), 6744278236183366436
+}
+
+; Identify the failing group through the process status.
+define i32 @main() {
+	&if !@test.empty() { &ret 1 }
+	&if !@test.equal() { &ret 2 }
+	&if !@test.find() { &ret 3 }
+	&if !@test.hash() { &ret 4 }
+	&ret 0
+}
