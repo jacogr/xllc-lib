@@ -44,6 +44,37 @@ Use `@slice.from<&const i32>` to restrict access to mutable words.
 sequences, including embedded zeroes and invalid UTF-8. File paths keep
 their original bytes. Views provide no trailing terminator.
 
+## Reading a byte stream
+
+`@reader.from(bytes)` in `lib/reader.xlls` borrows a `%Bytes` view and
+starts at byte position zero. Keep the input alive while using the reader
+or any view returned by it. `@reader.remaining` and `@reader.empty` report
+the available input.
+
+- `@reader.peek(reader, count)` returns a borrowed prefix at the current
+  position. `@reader.take(reader, count)` also advances on success.
+  Both return `?%Bytes` and accept zero bytes at the exact end.
+- `@reader.byte`, `@reader.le16`, `@reader.be16`, `@reader.le32`,
+  `@reader.be32`, `@reader.le64` and `@reader.be64` return optional
+  integers and consume their width on success. Zero is a present value.
+
+A short read leaves the position unchanged. To make several reads succeed
+or fail together, copy the reader and commit the copy after the last read.
+This example reads a big-endian length and returns the following payload.
+
+```llvm
+&import "../lib/slice.xlls" { %Bytes }
+&import "../lib/reader.xlls" { %Reader, @reader.be16, @reader.take }
+
+define ?%Bytes @payload(&ref %Reader ~reader) {
+	~trial: %Reader = ~reader
+	%size = &try @reader.be16(~trial)
+	%body = &try @reader.take(~trial, &(zext i16 %size to i64))
+	~reader = ~trial
+	&ret %body
+}
+```
+
 ## Unchecked byte access
 
 Import only the operations you use from `lib/endian.xlls`. For example,
@@ -106,7 +137,7 @@ before extraction and check the reported version before testing.
 ## Planned modules
 
 - `read` and `write` will check slice bounds before using `endian`.
-- `reader` and `writer` will track a position across sequential operations.
+- `writer` will track a position across fixed-capacity writes.
 
 ## License
 
