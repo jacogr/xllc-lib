@@ -1,0 +1,12 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../lib/smoke.xlls" { @smoke.message }
+
+declare i32 @puts(ptr)
+
+; Print the imported message through the host C runtime.
+define i32 @main() {
+	@puts(@smoke.message())
+	&ret 0
+}

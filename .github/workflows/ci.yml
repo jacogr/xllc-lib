@@ -1,0 +1,91 @@
+# Copyright (c) 2026 xllc contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+env:
+  RELEASES: https://github.com/jacogr/xllc/releases/download
+
+jobs:
+  # Select one verified revision even if the pointer changes during the matrix.
+  nightly:
+    name: Select xllc nightly
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.select.outputs.version }}
+    steps:
+      - id: select
+        shell: bash
+        run: |
+          version=$(curl -fsSL --retry 4 --retry-all-errors "$RELEASES/nightly/version.txt")
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]{6}\.[0-9]{4}-[0-9a-f]{7}$ ]] || {
+            echo "Invalid xllc nightly version" >&2
+            exit 1
+          }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Selected xllc $version"
+
+  verify:
+    needs: nightly
+    name: Verify / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-26.04
+            llvm: /usr/lib/llvm-21/bin
+          - platform: linux-arm64
+            runner: ubuntu-26.04-arm
+            llvm: /usr/lib/llvm-21/bin
+          - platform: darwin-arm64
+            runner: macos-26
+            llvm: /opt/homebrew/opt/llvm@22/bin
+    env:
+      LLVM_BIN: ${{ matrix.llvm }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install LLVM 22 on Apple silicon
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm@22
+          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+      - name: Download and verify xllc
+        shell: bash
+        env:
+          VERSION: ${{ needs.nightly.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          cd "$RUNNER_TEMP"
+          archive="xllc-$VERSION-$PLATFORM.tar.gz"
+          for file in "$archive" "$archive.sha256"; do
+            curl -fsSL --retry 4 --retry-all-errors "$RELEASES/nightly-$VERSION/$file" -o "$file"
+          done
+          # Each host verifies the named asset before extraction.
+          if [[ $RUNNER_OS == macOS ]]; then
+            shasum -a 256 -c "$archive.sha256"
+          else
+            sha256sum -c "$archive.sha256"
+          fi
+          tar -xzf "$archive"
+          compiler="$PWD/${archive%.tar.gz}/bin/xllc"
+          actual=$("$compiler" --version)
+          echo "$actual"
+          [[ $actual == "xllc $VERSION" ]]
+          echo "XLLC=$compiler" >> "$GITHUB_ENV"
+      - name: Verify the host toolchain
+        run: |
+          uname -sm
+          "$LLVM_BIN/clang" --version
+      - name: Run executable fixtures
+        run: make test

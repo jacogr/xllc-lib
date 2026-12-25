@@ -17,3 +17,17 @@ SPDX-License-Identifier: MIT OR Apache-2.0
   `; SPDX-License-Identifier: MIT OR Apache-2.0`, in that order.
 - Start other checked-in files with the same notices in their own comment syntax.
 - Keep a shebang on the first line when present. Preserve the archived license texts verbatim.
+
+## Library and fixtures
+
+- Keep the library optional and independent of the compiler source tree.
+  Use syntax available in a published nightly. Wait for baseline review
+  before adding library APIs.
+- Use quoted file imports with explicit brace lists. Resolve paths from
+  the importing file, as in `tests/smoke.xlls`.
+- Pair each executable `tests/<name>.xlls` with `tests/<name>.stdout`.
+  Begin the expected file with the two license lines using `#`, then the
+  exact output including its final newline. Keep case data in these files
+  and keep the Make recipe independent of individual cases.
+- Run `make test` from a clean checkout and record the printed compiler
+  version in the PR. Set `XLLC` and `LLVM_BIN` to override the local tools.
