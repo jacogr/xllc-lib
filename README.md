@@ -75,6 +75,33 @@ define ?%Bytes @payload(&ref %Reader ~reader) {
 }
 ```
 
+## Writing into a fixed buffer
+
+`@writer.from` in `lib/writer.xlls` borrows a mutable `%Slice(i8)` and
+starts at position zero. The caller owns the buffer. Its length is the
+capacity in bytes. Use `@writer.remaining` to check the available space
+or `@writer.full` to test for exhaustion.
+
+`@writer.byte`, `@writer.le16`, `@writer.be16`, `@writer.le32`,
+`@writer.be32`, `@writer.le64` and `@writer.be64` take the writer first
+and an integer of the matching width second. Each returns `true` after
+writing the complete value and advancing the cursor. Insufficient space
+returns `false` and leaves the bytes and position unchanged.
+
+Copies of a writer share the destination. Restoring a saved cursor cannot
+undo writes. Check total capacity before writing a multi-field record
+that must fit as a unit.
+
+```llvm
+&import "../lib/writer.xlls" { %Writer, @writer.remaining, @writer.byte, @writer.be16 }
+
+define i1 @header(&ref %Writer ~writer, i8 %kind, i16 %size) {
+	&try icmp uge i64 &(@writer.remaining(~writer)), 3
+	&try @writer.byte(~writer, %kind)
+	&ret @writer.be16(~writer, %size)
+}
+```
+
 ## Unchecked byte access
 
 Import only the operations you use from `lib/endian.xlls`. For example,
@@ -137,7 +164,6 @@ before extraction and check the reported version before testing.
 ## Planned modules
 
 - `read` and `write` will check slice bounds before using `endian`.
-- `writer` will track a position across fixed-capacity writes.
 
 ## License
 

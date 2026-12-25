@@ -1,0 +1,91 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "slice.xlls" { %Slice }
+&import "endian.xlls" {
+	@store.byte, @store.le16, @store.be16, @store.le32, @store.be32, @store.le64, @store.be64
+}
+
+; Copies have independent positions but write to the same borrowed storage.
+%Writer = &struct { bytes: %Slice(i8), pos: i64 }
+
+; Start at the first byte of a fixed-capacity destination.
+define %Writer @writer.from(%Slice(i8) %bytes) {
+	~writer: %Writer = zeroinitializer
+	~writer/bytes = %bytes
+	&ret ~writer
+}
+
+; Reject positions at or past the end before subtracting unsigned counts.
+define i64 @writer.remaining(%Writer %writer) {
+	&if icmp uge i64 %writer/pos, %writer/bytes/len { &ret 0 }
+	&ret sub i64 %writer/bytes/len, %writer/pos
+}
+
+; No fixed-width write can fit when capacity is exhausted.
+define i1 @writer.full(%Writer %writer) {
+	&ret icmp eq i64 &(@writer.remaining(%writer)), 0
+}
+
+; Write one byte only when it fits.
+define i1 @writer.byte(&ref %Writer ~writer, i8 %value) {
+	&try icmp uge i64 &(@writer.remaining(~writer)), 1
+	%pos = ~writer/pos
+	@store.byte(&addr(~writer/bytes/data[%pos]), %value)
+	~writer/pos = add i64 %pos, 1
+	&ret true
+}
+
+; Write a 16-bit little-endian value only when it fits.
+define i1 @writer.le16(&ref %Writer ~writer, i16 %value) {
+	&try icmp uge i64 &(@writer.remaining(~writer)), 2
+	%pos = ~writer/pos
+	@store.le16(&addr(~writer/bytes/data[%pos]), %value)
+	~writer/pos = add i64 %pos, 2
+	&ret true
+}
+
+; Write a 16-bit big-endian value only when it fits.
+define i1 @writer.be16(&ref %Writer ~writer, i16 %value) {
+	&try icmp uge i64 &(@writer.remaining(~writer)), 2
+	%pos = ~writer/pos
+	@store.be16(&addr(~writer/bytes/data[%pos]), %value)
+	~writer/pos = add i64 %pos, 2
+	&ret true
+}
+
+; Write a 32-bit little-endian value only when it fits.
+define i1 @writer.le32(&ref %Writer ~writer, i32 %value) {
+	&try icmp uge i64 &(@writer.remaining(~writer)), 4
+	%pos = ~writer/pos
+	@store.le32(&addr(~writer/bytes/data[%pos]), %value)
+	~writer/pos = add i64 %pos, 4
+	&ret true
+}
+
+; Write a 32-bit big-endian value only when it fits.
+define i1 @writer.be32(&ref %Writer ~writer, i32 %value) {
+	&try icmp uge i64 &(@writer.remaining(~writer)), 4
+	%pos = ~writer/pos
+	@store.be32(&addr(~writer/bytes/data[%pos]), %value)
+	~writer/pos = add i64 %pos, 4
+	&ret true
+}
+
+; Write a 64-bit little-endian value only when it fits.
+define i1 @writer.le64(&ref %Writer ~writer, i64 %value) {
+	&try icmp uge i64 &(@writer.remaining(~writer)), 8
+	%pos = ~writer/pos
+	@store.le64(&addr(~writer/bytes/data[%pos]), %value)
+	~writer/pos = add i64 %pos, 8
+	&ret true
+}
+
+; Write a 64-bit big-endian value only when it fits.
+define i1 @writer.be64(&ref %Writer ~writer, i64 %value) {
+	&try icmp uge i64 &(@writer.remaining(~writer)), 8
+	%pos = ~writer/pos
+	@store.be64(&addr(~writer/bytes/data[%pos]), %value)
+	~writer/pos = add i64 %pos, 8
+	&ret true
+}
