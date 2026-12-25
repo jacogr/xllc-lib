@@ -8,6 +8,42 @@ SPDX-License-Identifier: MIT OR Apache-2.0
 Optional source libraries for [xllc](https://github.com/jacogr/xllc).
 The compiler can bootstrap without this repository.
 
+## Borrowed slices and strings
+
+`%Slice(T)` holds a `ptr(T)` and an `i64` count of elements. Construct it
+from a pointer and a count with `@slice.from`. For a fixed array, pass
+the first element's address and the array length explicitly.
+
+```llvm
+&import "../lib/slice.xlls" { @slice.from, @slice.at }
+
+define i32 @example() {
+	~words: [3 x i32] = zeroinitializer
+	%view = @slice.from(&addr(~words[0]), &len(~words))
+	&if %item = @slice.at(%view, 2) {
+		%item[] = 42
+	}
+	&ret ~words[2]
+}
+```
+
+The caller supplies a valid range and keeps its storage live through
+every use of a view or pointer into it. Copies and subslices borrow the
+same storage. An empty view may have a null pointer.
+
+- `@slice.empty(view)` tests whether the length is zero.
+- `@slice.at(view, index)` returns an optional element pointer. Index
+  `len` is already outside the view.
+- `@slice.sub(view, start, count)` returns an optional slice. An empty
+  range at `len` is present. The count must fit in `len - start`.
+
+A `%Slice(&const T)` protects its elements through either operation.
+Use `@slice.from<&const i32>` to restrict access to mutable words.
+`%Bytes` in `lib/slice.xlls` aliases `%Slice(&const i8)`. `%Str` in
+`lib/str.xlls` aliases `%Bytes`. `@str.equal` compares the complete byte
+sequences, including embedded zeroes and invalid UTF-8. File paths keep
+their original bytes. Views provide no trailing terminator.
+
 ## Unchecked byte access
 
 Import only the operations you use from `lib/endian.xlls`. For example,
@@ -56,6 +92,8 @@ the SDK path. Make prints the compiler version, builds each `tests/*.xlls`
 as a native executable, runs it and compares stdout with the matching
 `.stdout` file. Only the two license lines are skipped in the expected
 file. Executables, actual output and comparison files stay in `build/`.
+For sources in `tests/denied/`, Make checks that compilation fails with
+the diagnostic codes listed in the matching `.codes` file.
 
 The endian fixture checks loads against fixed bytes and stores against
 independent byte vectors at offset one. `lib/smoke.xlls` is a test
@@ -67,7 +105,6 @@ before extraction and check the reported version before testing.
 
 ## Planned modules
 
-- `slice` and `str` will describe borrowed ranges of elements and text.
 - `read` and `write` will check slice bounds before using `endian`.
 - `reader` and `writer` will track a position across sequential operations.
 

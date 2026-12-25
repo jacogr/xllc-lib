@@ -21,13 +21,15 @@ SPDX-License-Identifier: MIT OR Apache-2.0
 ## Library and fixtures
 
 - Keep the library optional and independent of the compiler source tree.
-  Use syntax available in a published nightly. Wait for baseline review
-  before adding library APIs.
+  Use syntax available in a published nightly.
 - Use quoted file imports with explicit brace lists. Resolve paths from
   the importing file, as in `tests/smoke.xlls`.
 - Pair each executable `tests/<name>.xlls` with `tests/<name>.stdout`.
   Begin the expected file with the two license lines using `#`, then the
   exact output including its final newline. Keep case data in these files
   and keep the Make recipe independent of individual cases.
+- Pair each rejected `tests/denied/<name>.xlls` with a `.codes` file.
+  After the two license lines, list one expected diagnostic code per line
+  in order. The check must exit with status 1.
 - Run `make test` from a clean checkout and record the printed compiler
   version in the PR. Set `XLLC` and `LLVM_BIN` to override the local tools.

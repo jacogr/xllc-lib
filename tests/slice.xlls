@@ -1,0 +1,73 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../lib/slice.xlls" { %Slice, %Bytes, @slice.from, @slice.empty, @slice.at, @slice.sub }
+&import "../lib/str.xlls" { %Str, @str.equal }
+
+; Null is valid for an empty view, including an empty range at the end.
+define private i1 @test.empty() {
+	~text: %Str = zeroinitializer
+	&try @str.equal(~text, &s"")
+	~empty: %Slice(i32) = zeroinitializer
+	&try @slice.empty(~empty)
+	&if %item = @slice.at(~empty, 0) { &ret false }
+	&if %prefix = @slice.sub(~empty, 0, 1) { &ret false }
+	&if %part = @slice.sub(~empty, 0, 0) {
+		&try icmp eq ptr %part/data, null
+		&ret @slice.empty(%part)
+	}
+	&ret false
+}
+
+; Reject out-of-range values before computing an address or adding the count.
+define private i1 @test.bounds(%Slice(&const i32) %s) {
+	&if %past = @slice.at(%s, %s/len) { &ret false }
+	&if %negative = @slice.at(%s, -1) { &ret false }
+	&if %start = @slice.sub(%s, -1, 0) { &ret false }
+	&if %wrapped = @slice.sub(%s, 1, -1) { &ret false }
+	&if %long = @slice.sub(%s, 1, %s/len) { &ret false }
+	&if %tail = @slice.sub(%s, %s/len, 0) { &ret @slice.empty(%tail) }
+	&ret false
+}
+
+; Element counts and strides are independent of byte length.
+define private i1 @test.array() {
+	~words: [3 x i32] = zeroinitializer
+	%s = @slice.from(&addr(~words[0]), &len(~words))
+	&try icmp eq i64 %s/len, 3
+	&try @test.bounds(%s)
+	; A mutable subview aliases the original array through its last element.
+	&if %tail = @slice.sub(%s, 1, 2) {
+		&try icmp eq i64 %tail/len, 2
+		&if %last = @slice.at(%tail, 1) {
+			%last[] = 42
+		} &else { &ret false }
+	} &else { &ret false }
+	&try icmp eq i32 ~words[1], 0
+	&try icmp eq i32 ~words[2], 42
+	%read = @slice.from<&const i32>(&addr(~words[0]), &len(~words))
+	&if %value = @slice.at(%read, 2) { &ret icmp eq i32 %value[], 42 }
+	&ret false
+}
+
+; Count bytes through an invalid UTF-8 component and an embedded zero.
+define private i1 @test.bytes(%Bytes %bytes) {
+	&try icmp eq i64 %bytes/len, 5
+	&if %zero = @slice.at(%bytes, 3) {
+		&try icmp eq i8 %zero[], 0
+	} &else { &ret false }
+	&if %path = @slice.sub(%bytes, 0, 3) {
+		&try @str.equal(%path, &s"a/\FF")
+		&try !@str.equal(%path, &s"a/")
+	} &else { &ret false }
+	&try !@str.equal(%bytes, &s"a/\FF\00y")
+	&ret @str.equal(%bytes, &s"a/\FF\00x")
+}
+
+; Report the first failing group by exit status.
+define i32 @main() {
+	&if !@test.empty() { &ret 1 }
+	&if !@test.array() { &ret 2 }
+	&if !@test.bytes(&s"a/\FF\00x") { &ret 3 }
+	&ret 0
+}

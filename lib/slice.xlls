@@ -1,0 +1,44 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; Borrow len elements without taking ownership of their storage.
+&generic T: &const
+%Slice = &struct { data: ptr(T), len: i64 }
+
+; A byte view protects the underlying bytes even when copied by value.
+%Bytes = &alias %Slice(&const i8)
+
+; The caller supplies a live range of len elements. Empty ranges may use null.
+&generic T: &const
+define %Slice(T) @slice.from(ptr(T) %data, i64 %len) {
+	~view: %Slice(T) = zeroinitializer
+	~view/data = %data
+	~view/len = %len
+	&ret ~view
+}
+
+; An empty view may still point to the end of another view.
+&generic T: &const
+define i1 @slice.empty(%Slice(T) %view) {
+	&ret icmp eq i64 %view/len, 0
+}
+
+; Borrow one element with the original access, or report absence.
+&generic T: &const
+define ?ptr(T) @slice.at(%Slice(T) %view, i64 %index) {
+	; Reject the end and all larger unsigned indices before projecting the address.
+	&if icmp uge i64 %index, %view/len { &none }
+	&ret &addr(%view/data[%index])
+}
+
+; Borrow count elements starting at start, including an empty tail at len.
+&generic T: &const
+define ?%Slice(T) @slice.sub(%Slice(T) %view, i64 %start, i64 %count) {
+	; Subtract only after validating start, so no end offset can wrap.
+	&if icmp ugt i64 %start, %view/len { &none }
+	%remaining = sub i64 %view/len, %start
+	&if icmp ugt i64 %count, %remaining { &none }
+	; Preserve a null empty view without projecting an element from it.
+	&if icmp eq i64 %start, 0 { &ret @slice.from(%view/data, %count) }
+	&ret @slice.from(&addr(%view/data[%start]), %count)
+}
