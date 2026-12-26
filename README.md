@@ -301,6 +301,27 @@ Keep one owner for the chain. Release nested resources separately.
 `@arena.destroy(~arena)` frees all blocks, invalidates every returned
 address and resets the arena for reuse. Never free individual elements.
 
+## JSON writer
+
+Import `%Json` and the required `@json.*` operations from
+`lib/encoding/json.xlls` with [libc bindings](#optional-libc-fixtures).
+Start with a zero-initialized writer. Write one root value, pairing
+`object` and `array` with `end_object` and `end_array`. The caller balances
+containers and supplies a value for every key. Use `@json.field.string`
+and the other field helpers for named values. The writer emits separators.
+
+Keys and values borrow counted bytes for the call. Keep them separate
+from the output buffer. The writer escapes quotes, backslashes and control
+bytes, preserves valid UTF-8 and writes U+FFFD for each maximal invalid
+prefix. Signed and unsigned operations cover the full 64-bit ranges.
+
+Call `@json.finish` once to append LF, then borrow the bytes with
+`@buffer.view(~writer/buffer)`. Finish rejects an empty document, a
+dangling key or a second finish. The caller checks nesting. Every
+write can invalidate earlier output views, even on failure. Discard a
+partial document on failure. Use `@json.destroy` after success
+or failure to free storage, invalidate views and reset the writer.
+
 ## Hexadecimal and decimal conversion
 
 Both modules use caller storage without allocation or a trailing NUL.

@@ -1,0 +1,62 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/encoding/json.xlls" {
+	%Json, @json.object, @json.end_object, @json.array, @json.end_array,
+	@json.field.array, @json.field.object, @json.field.string, @json.field.null,
+	@json.field.signed, @json.field.unsigned, @json.boolean, @json.null,
+	@json.string, @json.unsigned, @json.key, @json.finish, @json.destroy
+}
+&import "../../lib/buffer.xlls" { @buffer.view }
+&import <unistd.h> { @write }
+
+; Print a single document for byte-exact comparison, including the final LF.
+define private i1 @document(&ref %Json ~out) {
+	&try @json.object(~out)
+	&try @json.field.array(~out, &s"items")
+	&try @json.array(~out)
+	&try @json.end_array(~out)
+	&try @json.object(~out)
+	&try @json.end_object(~out)
+	&try @json.boolean(~out, false)
+	&try @json.null(~out)
+	&try @json.string(~out, &s"")
+	&try @json.unsigned(~out, 0)
+	&try @json.end_array(~out)
+	; Escaped keys and values share the same control and punctuation rules.
+	&try @json.field.string(~out, &s"\00\22", &s"\5C\0A\1F")
+	; Preserve a valid scalar and replace a truncated prefix and isolated continuation.
+	&try @json.field.string(~out, &s"utf8", &s"\C3\A9\E2\82Z\80")
+	&try @json.field.object(~out, &s"limits")
+	&try @json.field.signed(~out, &s"min", -9223372036854775808)
+	&try @json.field.unsigned(~out, &s"max", -1)
+	&try @json.end_object(~out)
+	&try @json.field.null(~out, &s"last")
+	&try @json.end_object(~out)
+	&try @json.finish(~out)
+	%bytes = @buffer.view(~out/buffer)
+	&ret icmp eq i64 &(@write(1, %bytes/data, %bytes/len)), %bytes/len
+}
+
+; Discard incomplete documents and verify that the same writer can start again.
+define private i1 @lifecycle(&ref %Json ~out) {
+	&try !@json.finish(~out)
+	@json.destroy(~out)
+	&try @json.object(~out)
+	&try @json.key(~out, &s"unfilled")
+	&try !@json.finish(~out)
+	@json.destroy(~out)
+	&try icmp eq ptr ~out/buffer/data, null
+	&try icmp eq i64 ~out/buffer/len, 0
+	&try icmp eq i64 ~out/buffer/cap, 0
+	&try @document(~out)
+	&ret xor i1 &(@json.finish(~out)), true
+}
+
+; Release storage even if a check fails midway through the document.
+define i32 @main() {
+	~out: %Json = zeroinitializer
+	%ok = @lifecycle(~out)
+	@json.destroy(~out)
+	&ret select i1 %ok, i32 0, i32 1
+}
