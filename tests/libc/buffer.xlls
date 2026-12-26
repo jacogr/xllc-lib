@@ -1,0 +1,69 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/buffer.xlls" { %Buffer, @buffer.append, @buffer.append_byte, @buffer.append_decimal, @buffer.view, @buffer.reset, @buffer.destroy, @buffer.take, @buffer.replace }
+&import "../../lib/memory/heap.xlls" { @heap.release }
+&import "../../lib/size.xlls" { &Size.Max }
+&import "../../lib/str.xlls" { %Str, @str.equal }
+
+; Transferring or releasing storage must also reset the capacity.
+define private i1 @empty(&const %Buffer ~buf) {
+	&try icmp eq ptr ~buf/data, null
+	&try icmp eq i64 ~buf/len, 0
+	&ret icmp eq i64 ~buf/cap, 0
+}
+
+; An impossible count must fail before reading any of the proposed input.
+define private i1 @rejected(&ref %Buffer ~buf) {
+	%view = @buffer.view(~buf)
+	%cap = ~buf/cap
+	~huge: %Str = &s"x"
+	~huge/len = &Size.Max
+	; Only the failure edge may use the old view.
+	&if @buffer.append(~buf, ~huge) { &ret false }
+	&try icmp eq ptr ~buf/data, %view/data
+	&try icmp eq i64 ~buf/cap, %cap
+	&try icmp eq i64 ~buf/len, %view/len
+	&ret @str.equal(%view, &s"a\00b")
+}
+
+; Consume a view of the old destination before transferring its replacement.
+define private i1 @transfer() {
+	~buf: %Buffer = zeroinitializer
+	&defer @buffer.destroy(~buf)
+	~next: %Buffer = zeroinitializer
+	&defer @buffer.destroy(~next)
+	&try @buffer.append(~buf, zeroinitializer)
+	&try @empty(~buf)
+	&try @buffer.append(~buf, &s"a\00b")
+	&try @rejected(~buf)
+	&try @buffer.append(~next, @buffer.view(~buf))
+	&try @buffer.append_decimal(~next, -1)
+	%base = ~next/data
+	%cap = ~next/cap
+	@buffer.replace(~buf, ~next)
+	&try @empty(~next)
+	&try icmp eq ptr ~buf/data, %base
+	&try icmp eq i64 ~buf/cap, %cap
+
+	~owner: ptr(i8) = null
+	%bytes = @buffer.take(~buf, ~owner)
+	&defer @heap.release(~owner)
+	&try @empty(~buf)
+	&try icmp eq ptr ~owner, %base
+	&try icmp eq ptr %bytes/data, %base
+	; Reuse and reset the original descriptor while the owner keeps the bytes live.
+	&try @buffer.append_byte(~buf, 'x')
+	&try @str.equal(@buffer.view(~buf), &s"x")
+	@buffer.reset(~buf)
+	&try @empty(~buf)
+	&try @buffer.append_decimal(~buf, 0)
+	&try @str.equal(@buffer.view(~buf), &s"0")
+	&ret @str.equal(%bytes, &s"a\00b18446744073709551615")
+}
+
+; Report a failed check after the owners have been released.
+define i32 @main() {
+	&if !@transfer() { &ret 1 }
+	&ret 0
+}
