@@ -1,0 +1,48 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../lib/encoding/hex.xlls" {
+	@hex.lower, @hex.upper, @hex.byte_lower, @hex.byte_upper, @hex.decode, @hex.decode_byte
+}
+
+; Check fixed width, letter case and the exact destination range.
+define private i1 @encode() {
+	~digits: [4 x i8] = zeroinitializer
+	~digits[3] = 42
+	@hex.byte_lower(&addr(~digits[1]), 15)
+	&try icmp eq i8 ~digits[1], '0'
+	&try icmp eq i8 ~digits[2], 'f'
+	@hex.byte_upper(&addr(~digits[1]), u0xAF)
+	&try icmp eq i8 ~digits[1], 'A'
+	&try icmp eq i8 ~digits[2], 'F'
+	&try icmp eq i8 ~digits[0], 0
+	&try icmp eq i8 ~digits[3], 42
+	&try icmp eq i8 &(@hex.lower(9)), '9'
+	&try icmp eq i8 &(@hex.lower(10)), 'a'
+	&ret icmp eq i8 &(@hex.upper(-1)), 'F'
+}
+
+; Invalid high and low digits must both leave the last result intact.
+define private i1 @decode() {
+	~byte: i8 = 0
+	&try @hex.decode_byte('0', '9', ~byte)
+	&try icmp eq i8 ~byte, 9
+	&try @hex.decode_byte('F', 'a', ~byte)
+	&try icmp eq i8 ~byte, u0xFA
+	&try !@hex.decode_byte('G', '0', ~byte)
+	&try !@hex.decode_byte('0', ':', ~byte)
+	&try icmp eq i8 ~byte, u0xFA
+	&try icmp eq i8 &(@hex.decode('/')), -1
+	&try icmp eq i8 &(@hex.decode('@')), -1
+	&try icmp eq i8 &(@hex.decode('g')), -1
+	&ret icmp eq i8 &(@hex.decode(-1)), -1
+}
+
+; Separate encoding failures from decoding failures.
+define i32 @main() {
+	; Check output before input.
+	&if !@encode() { &ret 1 }
+	; Mixed case and invalid bytes have independent expectations.
+	&if !@decode() { &ret 2 }
+	&ret 0
+}

@@ -1,0 +1,17 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; Return the first written index of the unsigned decimal suffix in [start, 20).
+define i64 @decimal.u64(&ref [20 x i8] ~digits, i64 ~value) {
+	~start: i64 = 20
+	; Write at least one digit, even for zero.
+	&while true {
+		~start = sub i64 ~start, 1
+		%digit = trunc i64 &(urem i64 ~value, 10) to i8
+		~digits[~start] = add i8 %digit, '0'
+		~value = udiv i64 ~value, 10
+		; Unsigned division exhausts every i64 within twenty iterations.
+		&if icmp eq i64 ~value, 0 { &break }
+	}
+	&ret ~start
+}
