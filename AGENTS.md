@@ -28,6 +28,9 @@ SPDX-License-Identifier: MIT OR Apache-2.0
   Begin the expected file with the two license lines using `#`, then the
   exact output including its final newline. Keep case data in these files
   and keep the Make recipe independent of individual cases.
+- Keep core fixtures independent of binding catalogues. Put libc-dependent
+  executables and matching stdout files in `tests/libc/`. Use
+  `make test BINDINGS_DIR=/path/to/bindings` to run both suites.
 - Pair each rejected `tests/denied/<name>.xlls` with a `.codes` file.
   After the two license lines, list one expected diagnostic code per line
   in order. The check must exit with status 1.

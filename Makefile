@@ -2,20 +2,38 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
 XLLC ?= xllc
+BINDINGS_DIR ?=
 export LLVM_BIN
 
-.PHONY: test
-test:
+.PHONY: test test-core test-libc version
+test: test-core
+ifneq ($(strip $(BINDINGS_DIR)),)
+test: test-libc
+endif
+
+version:
 	"$(XLLC)" --version
-	@mkdir -p build
-	@set -e; for src in tests/*.xlls; do \
+
+# Keep executable discovery and output checks identical for both suites.
+define run_tests
+	@set -e; for src in $(1)/*.xlls; do \
 		name=$$(basename "$$src" .xlls); \
 		echo "Testing $$name"; \
-		"$(XLLC)" build "$$src" -o "build/$$name"; \
-		"build/$$name" >"build/$$name.stdout"; \
-		tail -n +3 "tests/$$name.stdout" >"build/$$name.expected"; \
-		diff -u "build/$$name.expected" "build/$$name.stdout"; \
+		"$(XLLC)" build "$$src" $(3) -o "$(2)/$$name"; \
+		"$(2)/$$name" >"$(2)/$$name.stdout"; \
+		tail -n +3 "$(1)/$$name.stdout" >"$(2)/$$name.expected"; \
+		diff -u "$(2)/$$name.expected" "$(2)/$$name.stdout"; \
 	done
+endef
+
+test-libc: version
+	@test -n "$(BINDINGS_DIR)" && test -d "$(BINDINGS_DIR)" || { echo "Set BINDINGS_DIR to the libc bindings directory" >&2; exit 1; }
+	@mkdir -p build/libc
+	$(call run_tests,tests/libc,build/libc,-I "$(BINDINGS_DIR)")
+
+test-core: version
+	@mkdir -p build
+	$(call run_tests,tests,build)
 	@set -e; for src in tests/denied/*.xlls; do \
 		name=$$(basename "$$src" .xlls); \
 		echo "Checking denied/$$name"; \
