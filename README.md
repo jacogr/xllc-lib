@@ -233,6 +233,27 @@ The endian fixture checks loads against fixed bytes and stores against
 independent byte vectors at offset one. `lib/smoke.xlls` is a test
 provider with no supported API.
 
+### Optional libc fixtures
+
+Without `BINDINGS_DIR`, `make test` runs only the core suite. Use
+`make test-core` to force this mode even with a configured catalogue.
+Core fixtures never receive `-I`. CI runs them before fetching bindings.
+
+To run both suites, check out the same external catalogue as CI and
+pass its bindings directory explicitly. From the library root, run
+
+```sh
+git clone https://github.com/jacogr/xllc-bindings-libc.git build/xllc-bindings-libc
+git -C build/xllc-bindings-libc switch --detach 5246d39d6a78ca09483a5a8d7fbe204362cfc76b
+make test BINDINGS_DIR="$PWD/build/xllc-bindings-libc/bindings"
+```
+
+Use `make test-libc BINDINGS_DIR=...` for just the allocation suite.
+Only `tests/libc/*.xlls` receive the catalogue via `-I`. They follow the
+same stdout convention and put outputs under `build/libc/`. The allocation
+fixture checks zero initialization and releases the successful result.
+CI runs both suites on Linux x86-64, Linux arm64 and macOS arm64.
+
 CI reads the nightly version pointer once per run. Linux x86-64, Linux
 arm64 and macOS arm64 jobs download the matching archives, verify SHA-256
 before extraction and check the reported version before testing.
