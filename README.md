@@ -152,6 +152,29 @@ full width of the type.
 Both functions return `i1` and write the final `&ref i64` only on success.
 Neither allocates storage or calls libc.
 
+## Growable arrays
+
+Import `%Array` and `@array.reserve` from `lib/array.xlls` with the libc
+bindings available. A separately compiled consumer that only needs the
+layout can import `%Array` from `lib/array_type.xlls` without linking another
+copy of the allocation functions.
+
+Start with a zeroed `%Array(T)`. Its `data: ptr(T)` owns the allocation.
+Both `len: i64` and `cap: i64` count elements. Only the first `len` elements
+are initialized. Keep the header outside the allocation.
+
+`@array.reserve(~items/data, ~items/cap, ~items/len, extra)` returns true
+when there is room for `extra` more elements. A request that fits leaves
+the base and capacity alone. Growth starts at eight elements or doubles
+the previous capacity, raising it to the requested total if larger.
+Reacquire pointers and views after growth, even if the address looks
+unchanged. Initialize new elements before increasing `len`.
+
+A zero element size, alignment above eight bytes, length above capacity,
+checked size failure or failed reallocation returns false. The original
+allocation, contents and header remain intact. The caller must release
+any resources held by live elements and free the latest base exactly once.
+
 ## Writing into a fixed buffer
 
 `@writer.from` in `lib/writer.xlls` borrows a mutable `%Slice(i8)` and

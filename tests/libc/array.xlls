@@ -1,0 +1,69 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/array.xlls" { %Array, @array.reserve }
+&import "../../lib/size.xlls" { &Size.Max }
+&import <stdlib.h> { @free }
+
+; No element address from the first allocation can be used after growth.
+define private i1 @test.grow(&ref %Array(i64) ~items) {
+	&try @array.reserve(~items/data, ~items/cap, 0, 0)
+	&try icmp eq ptr ~items/data, null
+	&try icmp eq i64 ~items/cap, 0
+	&try @array.reserve(~items/data, ~items/cap, 0, 1)
+	&try icmp eq i64 ~items/cap, 8
+	~items/data[0] = 42
+	~items/len = 1
+
+	; Exact fit reuses the allocation without publishing a longer prefix.
+	%old = ~items/data
+	&try @array.reserve(~items/data, ~items/cap, ~items/len, 7)
+	&try icmp eq ptr ~items/data, %old
+	&try icmp eq i64 ~items/cap, 8
+	&try icmp eq i64 ~items/len, 1
+
+	; Double once, then request more than another doubling would provide.
+	&try @array.reserve(~items/data, ~items/cap, ~items/len, 8)
+	&try icmp eq i64 ~items/cap, 16
+	&try @array.reserve(~items/data, ~items/cap, ~items/len, 32)
+	&try icmp eq i64 ~items/cap, 33
+	&try icmp eq i64 ~items/len, 1
+	&ret icmp eq i64 ~items/data[0], 42
+}
+
+; Reject invalid metadata, count overflow and byte overflow without relying on OOM.
+define private i1 @test.reject(&ref %Array(i64) ~items) {
+	%old = ~items/data
+	%cap = ~items/cap
+	&try !@array.reserve(~items/data, ~items/cap, 34, 0)
+	&try !@array.reserve(~items/data, ~items/cap, ~items/len, &Size.Max)
+	&try !@array.reserve(~items/data, ~items/cap, ~items/len, 1152921504606846975)
+	&try icmp eq ptr ~items/data, %old
+	&try icmp eq i64 ~items/cap, %cap
+	&try icmp eq i64 ~items/len, 1
+	&ret icmp eq i64 ~items/data[0], 42
+}
+
+; Reject unsupported layouts even when no storage is requested.
+define private i1 @test.layout() {
+	~empty: %Array([0 x i8]) = zeroinitializer
+	~wide: %Array(<4 x i32>) = zeroinitializer
+	&try !@array.reserve(~empty/data, ~empty/cap, 0, 0)
+	&try icmp ugt i64 &alignof(<4 x i32>), 8
+	&try !@array.reserve(~wide/data, ~wide/cap, 0, 0)
+	&ret true
+}
+
+; Release the latest base on both success and failure.
+define i32 @main() {
+	~items: %Array(i64) = zeroinitializer
+	%ok = @test.grow(~items)
+	~status: i32 = 1
+	&if %ok {
+		~status = 2
+		&if @test.reject(~items) { ~status = 0 }
+	}
+	@free(~items/data)
+	&if !@test.layout() { &ret 3 }
+	&ret ~status
+}
