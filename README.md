@@ -32,7 +32,7 @@ the first element's address and the array length explicitly.
 
 define i32 @example() {
 	~words: [3 x i32] = zeroinitializer
-	%view = @slice.from(&addr(~words[0]), &len(~words))
+	%view = @slice.from(&addr(~words[0]), &countof(~words))
 	&if %item = @slice.at(%view, 2) {
 		%item[] = 42
 	}

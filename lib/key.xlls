@@ -14,9 +14,9 @@
 &generic K: %Key
 define ?i64 @key.lookup(%Slice(&const K) %tags, &const K ~key) {
 	; Empty tables have no candidate and no valid divisor.
-	&if icmp eq i64 %tags/len, 0 { &none }
+	&if icmp eq i64 %tags/len, 0 { &ret(none) }
 	%index = urem i64 &(~key.hash()), %tags/len
 	; Keep both operands in the caller's key domain.
-	&if !%Key::equal(~key, %tags/data[%index]) { &none }
+	&if !%Key::equal(~key, %tags/data[%index]) { &ret(none) }
 	&ret %index
 }

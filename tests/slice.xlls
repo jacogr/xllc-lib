@@ -33,7 +33,7 @@ define private i1 @test.bounds(%Slice(&const i32) %s) {
 ; Element counts and strides are independent of byte length.
 define private i1 @test.array() {
 	~words: [3 x i32] = zeroinitializer
-	%s = @slice.from(&addr(~words[0]), &len(~words))
+	%s = @slice.from(&addr(~words[0]), &countof(~words))
 	&try icmp eq i64 %s/len, 3
 	&try @test.bounds(%s)
 	; A mutable subview aliases the original array through its last element.
@@ -45,7 +45,7 @@ define private i1 @test.array() {
 	} &else { &ret false }
 	&try icmp eq i32 ~words[1], 0
 	&try icmp eq i32 ~words[2], 42
-	%read = @slice.from<&const i32>(&addr(~words[0]), &len(~words))
+	%read = @slice.from<&const i32>(&addr(~words[0]), &countof(~words))
 	&if %value = @slice.at(%read, 2) { &ret icmp eq i32 %value[], 42 }
 	&ret false
 }
