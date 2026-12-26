@@ -430,7 +430,8 @@ slot does nothing. Never release an interior pointer or arena address.
 ## Run the fixtures
 
 Install a [published xllc nightly](https://github.com/jacogr/xllc/releases/tag/nightly)
-and a native LLVM toolchain with Clang. Run `make test` with `xllc` on
+with inline test support (verified with `0.0.261226.0951-b798406`) and a native
+LLVM toolchain with Clang. Run `make test` with `xllc` on
 `PATH`, or point Make at a local executable and LLVM tools directory.
 
 ```sh
@@ -438,7 +439,18 @@ make test XLLC=/path/to/bin/xllc LLVM_BIN=/path/to/llvm/bin
 ```
 
 On macOS, set `export SDKROOT="$(xcrun --show-sdk-path)"` if Clang needs
-the SDK path. Make prints the compiler version, builds each `tests/*.xlls`
+the SDK path. Make prints the compiler version and runs the Reader tests
+without a binding catalogue. Run a single file or filter its descriptions
+with the native command.
+
+```sh
+xllc test lib/reader.xlls
+xllc test lib/reader.xlls --filter "short read" --json
+```
+
+The small Reader and Arena consumers still check imports across module
+boundaries. Keep executable roots with `@main` out of inline discovery.
+Make builds each `tests/*.xlls`
 as a native executable, runs it and compares stdout with the matching
 `.stdout` file. Only the two license lines are skipped in the expected
 file. Executables, actual output and comparison files stay in `build/`.
@@ -465,8 +477,10 @@ make test BINDINGS_DIR="$PWD/build/xllc-bindings-libc/bindings"
 ```
 
 Use `make test-libc BINDINGS_DIR=...` for just the allocation suite.
-Only `tests/libc/*.xlls` receive the catalogue via `-I`. They follow the
-same stdout convention and put outputs under `build/libc/`. The allocation
+Make runs `xllc test lib/memory -I "$BINDINGS_DIR"` for the Arena cases.
+This directory and the external `tests/libc/*.xlls` consumers receive the
+catalogue explicitly. The consumers follow the same stdout convention and
+put outputs under `build/libc/`. The allocation
 fixture checks zero initialization and releases the successful result.
 CI runs both suites on Linux x86-64, Linux arm64 and macOS arm64.
 

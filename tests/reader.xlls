@@ -5,131 +5,14 @@
 	%Reader, @reader.from, @reader.remaining, @reader.empty, @reader.peek, @reader.take,
 	@reader.byte, @reader.le16, @reader.be16, @reader.le32, @reader.be32, @reader.le64, @reader.be64
 }
-&import "../lib/str.xlls" { %Str, @str.equal }
 
-; Empty reads are present at the end, even for a null input.
-define private i1 @test.end(&ref %Reader ~r) {
-	%pos = ~r/pos
-	&try @reader.empty(~r)
-	&if %peek = @reader.peek(~r, 0) {
-		&try icmp eq i64 %peek/len, 0
-	} &else { &ret false }
-	&if %take = @reader.take(~r, 0) {
-		&try icmp eq i64 %take/len, 0
-	} &else { &ret false }
-	&if %bad = @reader.byte(~r) { &ret false }
-	&ret icmp eq i64 ~r/pos, %pos
-}
-
-; Zero is a present byte. Peek borrows a prefix and take consumes it.
-define private i1 @test.range() {
-	~r: %Reader = zeroinitializer
-	&try @test.end(~r)
-	~r = @reader.from(&s"\00abc")
-	&if %zero = @reader.byte(~r) {
-		&try icmp eq i8 %zero, 0
-	} &else { &ret false }
-	&if %prefix = @reader.peek(~r, 2) {
-		&try @str.equal(%prefix, &s"ab")
-	} &else { &ret false }
-	&try icmp eq i64 ~r/pos, 1
-	&try icmp eq i64 &(@reader.remaining(~r)), 3
-	&if %bad = @reader.take(~r, -1) { &ret false }
-	&try icmp eq i64 ~r/pos, 1
-	&if %rest = @reader.take(~r, 3) {
-		&try @str.equal(%rest, &s"abc")
-	} &else { &ret false }
-	&try @test.end(~r)
-	; Even a zero-length access requires a valid starting position.
-	~r/pos = -1
-	&try icmp eq i64 &(@reader.remaining(~r)), 0
-	&if %past = @reader.take(~r, 0) { &ret false }
-	&ret icmp eq i64 ~r/pos, -1
-}
-
-; Read each fixed width starting one byte into the same known input.
-define private i1 @test.widths() {
-	~r: %Reader = @reader.from(&s"\00\81\92\A3\B4\C5\D6\E7\F8")
-	~r/pos = 1
-	&if %byte = @reader.byte(~r) {
-		&try icmp eq i8 %byte, u0x81
-	} &else { &ret false }
-	&try icmp eq i64 ~r/pos, 2
-	~r/pos = 1
-	&if %le16 = @reader.le16(~r) {
-		&try icmp eq i16 %le16, u0x9281
-	} &else { &ret false }
-	&try icmp eq i64 ~r/pos, 3
-	~r/pos = 1
-	&if %be16 = @reader.be16(~r) {
-		&try icmp eq i16 %be16, u0x8192
-	} &else { &ret false }
-	&try icmp eq i64 ~r/pos, 3
-	~r/pos = 1
-	&if %le32 = @reader.le32(~r) {
-		&try icmp eq i32 %le32, u0xB4A39281
-	} &else { &ret false }
-	&try icmp eq i64 ~r/pos, 5
-	~r/pos = 1
-	&if %be32 = @reader.be32(~r) {
-		&try icmp eq i32 %be32, u0x8192A3B4
-	} &else { &ret false }
-	&try icmp eq i64 ~r/pos, 5
-	~r/pos = 1
-	&if %le64 = @reader.le64(~r) {
-		&try icmp eq i64 %le64, u0xF8E7D6C5B4A39281
-	} &else { &ret false }
-	&try icmp eq i64 ~r/pos, 9
-	~r/pos = 1
-	&if %be64 = @reader.be64(~r) {
-		&try icmp eq i64 %be64, u0x8192A3B4C5D6E7F8
-	} &else { &ret false }
-	&try icmp eq i64 ~r/pos, 9
-	&ret @test.end(~r)
-}
-
-; Commit the whole snapshot only when both fields are present.
-define private ?i32 @pair(&ref %Reader ~reader) {
-	~trial: %Reader = ~reader
-	%first = &try @reader.byte(~trial)
-	%second = &try @reader.be16(~trial)
-	~reader = ~trial
-	%upper = shl i32 &(zext i8 %first to i32), 16
-	&ret or i32 %upper, &(zext i16 %second to i32)
-}
-
-; Contrast a failed field read with failure of a speculative two-field parse.
-define private i1 @test.retry() {
-	~r: %Reader = @reader.from(&s"\FF\12\34")
-	~r/pos = 1
-	~direct: %Reader = ~r
-	&if %first = @reader.byte(~direct) {
-		&try icmp eq i8 %first, 18
-	} &else { &ret false }
-	&if %short = @reader.be16(~direct) { &ret false }
-	&try icmp eq i64 ~direct/pos, 2
-	; The remaining byte is still available for an alternative read.
-	&if %last = @reader.byte(~direct) {
-		&try icmp eq i8 %last, 52
-	} &else { &ret false }
-	%base = ~r/bytes/data
-	&if %incomplete = @pair(~r) { &ret false }
-	&try icmp eq i64 ~r/pos, 1
-	&try icmp eq ptr ~r/bytes/data, %base
-	&try icmp eq i64 ~r/bytes/len, 3
-	; Retry at the original position after supplying the missing byte.
-	~r/bytes = &s"\FF\12\34\56"
-	&if %value = @pair(~r) {
-		&try icmp eq i32 %value, u0x123456
-		&ret icmp eq i64 ~r/pos, 4
-	}
-	&ret false
-}
-
-; Report the first failing group by exit status.
+; A separate consumer can import the whole API and use the borrowed result.
 define i32 @main() {
-	&if !@test.range() { &ret 1 }
-	&if !@test.widths() { &ret 2 }
-	&if !@test.retry() { &ret 3 }
+	~r: %Reader = @reader.from(&s"abc")
+	&if %bytes = @reader.take(~r, 3) {
+		&if icmp ne i64 %bytes/len, 3 { &ret 1 }
+		&if icmp ne i8 %bytes/data[2], 'c' { &ret 2 }
+	} &else { &ret 3 }
+	&if !@reader.empty(~r) { &ret 4 }
 	&ret 0
 }

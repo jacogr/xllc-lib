@@ -28,10 +28,12 @@ endef
 
 test-libc: version
 	@test -n "$(BINDINGS_DIR)" && test -d "$(BINDINGS_DIR)" || { echo "Set BINDINGS_DIR to the libc bindings directory" >&2; exit 1; }
+	"$(XLLC)" test lib/memory -I "$(BINDINGS_DIR)"
 	@mkdir -p build/libc
 	$(call run_tests,tests/libc,build/libc,-I "$(BINDINGS_DIR)")
 
 test-core: version
+	"$(XLLC)" test lib/reader.xlls
 	@mkdir -p build
 	$(call run_tests,tests,build)
 	@set -e; for src in tests/denied/*.xlls; do \

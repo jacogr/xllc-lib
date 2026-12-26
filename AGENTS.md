@@ -26,6 +26,10 @@ SPDX-License-Identifier: MIT OR Apache-2.0
   Use syntax available in a published nightly.
 - Use quoted file imports with explicit brace lists. Resolve paths from
   the importing file, as in `tests/smoke.xlls`.
+- Put named behavior checks beside the implementation. Guard test-only
+  helpers and imports with `&cfg(test)`. Keep the inline roots in `test-core`
+  and `test-libc` disjoint. Run `xllc test` once per file or directory and
+  keep programs with `@main` in the external fixture suite.
 - Pair each executable `tests/<name>.xlls` with `tests/<name>.stdout`.
   Begin the expected file with the two license lines using `#`, then the
   exact output including its final newline. Keep case data in these files

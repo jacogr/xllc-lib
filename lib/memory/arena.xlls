@@ -73,3 +73,56 @@ define void @arena.destroy(&ref %Arena ~arena) {
 	}
 	ret void
 }
+
+&cfg(test) {
+	&import "../size.xlls" { &Size.Max }
+}
+
+&test "rejected requests preserve the live block and its cursor" {
+	~arena: %Arena = zeroinitializer
+	&defer @arena.destroy(~arena)
+	&try icmp eq ptr &(@arena.alloc<i8>(~arena, 0)), null
+	&try icmp eq ptr ~arena/head, null
+	~first: ptr(i8) = @arena.create(~arena)
+	&try icmp ne ptr ~first, null
+	%head = ~arena/head
+	%used = ~arena/head[]/used
+	~empty: ptr([0 x i8]) = @arena.create(~arena)
+	&try icmp eq ptr ~empty, null
+	&try icmp ugt i64 &alignof(<4 x i32>), 8
+	~wide: ptr(<4 x i32>) = @arena.create(~arena)
+	&try icmp eq ptr ~wide, null
+	; Overflow the product, the rounding and the header addition in turn.
+	&try icmp eq ptr &(@arena.alloc<i64>(~arena, &Size.Max)), null
+	&try icmp eq ptr &(@arena.alloc<i8>(~arena, &Size.Max)), null
+	&try icmp eq ptr &(@arena.alloc<i64>(~arena, 1152921504606846975)), null
+	&try icmp eq ptr ~arena/head, %head
+	&try icmp eq i64 ~arena/head[]/used, %used
+}
+
+&test "growth preserves old addresses and aligns the next word" {
+	~arena: %Arena = zeroinitializer
+	&defer @arena.destroy(~arena)
+	~first: ptr(i8) = @arena.create(~arena)
+	&try icmp ne ptr ~first, null
+	~first[] = 42
+	%block = ~arena/head
+	&try icmp eq i64 ~arena/head[]/size, 4096
+	&try icmp eq i64 ~arena/head[]/used, &(add i64 &sizeof(%Arena.Block), 8)
+	~word: ptr(i64) = @arena.create(~arena)
+	&try icmp ne ptr ~word, null
+	%address = ptrtoint ptr ~word to i64
+	&try icmp eq i64 &(and i64 %address, 7), 0
+	~word[] = 1234
+	~large: ptr(i64) = @arena.alloc(~arena, 1024)
+	&try icmp ne ptr ~large, null
+	~large[1023] = 77
+	&try icmp eq ptr ~arena/head[]/previous, %block
+	&try icmp eq i64 ~arena/head[]/size, &(add i64 &sizeof(%Arena.Block), 8192)
+	&try icmp eq i64 ~arena/head[]/used, ~arena/head[]/size
+	&try icmp eq i8 ~first[], 42
+	&try icmp eq i64 ~word[], 1234
+	; Check explicit destruction before the deferred second destroy.
+	@arena.destroy(~arena)
+	&try icmp eq ptr ~arena/head, null
+}
