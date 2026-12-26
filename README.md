@@ -104,6 +104,21 @@ define ?%Bytes @payload(&ref %Reader ~reader) {
 }
 ```
 
+## Checked sizes
+
+`lib/size.xlls` treats `i64` inputs as unsigned counts and limits results
+to `2^63 - 1` so they fit a nonnegative signed index. Use these checks for
+allocation sizes and offsets. Ordinary unsigned arithmetic can use the
+full width of the type.
+
+- `@size.add(a, b, sum)` checks the total count before adding.
+- `@size.bytes(count, stride, bytes)` checks the product. A zero stride
+  always fails, even for an empty allocation. A zero count with any
+  nonzero stride produces zero bytes.
+
+Both functions return `i1` and write the final `&ref i64` only on success.
+Neither allocates storage or calls libc.
+
 ## Writing into a fixed buffer
 
 `@writer.from` in `lib/writer.xlls` borrows a mutable `%Slice(i8)` and

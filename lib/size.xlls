@@ -1,0 +1,25 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; Keep offsets representable as nonnegative signed indices on 64-bit hosts.
+&const Size.Max = 9223372036854775807
+
+; Publish a sum only if both unsigned counts and their sum fit.
+define i1 @size.add(i64 %a, i64 %b, &ref i64 ~sum) {
+	; Bound the first operand before computing the remaining allowance.
+	&try icmp ule i64 %a, &Size.Max
+	; Reject wraparound before the addition.
+	&try icmp ule i64 %b, &(sub i64 &Size.Max, %a)
+	~sum = add i64 %a, %b
+	&ret true
+}
+
+; Convert an element count to bytes without overflowing the allocation size.
+define i1 @size.bytes(i64 %count, i64 %stride, &ref i64 ~bytes) {
+	; Zero-sized elements cannot supply distinct storage or a valid divisor.
+	&try icmp ne i64 %stride, 0
+	; Division gives the largest safe count for this element type.
+	&try icmp ule i64 %count, &(udiv i64 &Size.Max, %stride)
+	~bytes = mul i64 %count, %stride
+	&ret true
+}
