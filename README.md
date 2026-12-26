@@ -472,7 +472,7 @@ pass its bindings directory explicitly. From the library root, run
 
 ```sh
 git clone https://github.com/jacogr/xllc-bindings-libc.git build/xllc-bindings-libc
-git -C build/xllc-bindings-libc switch --detach 5246d39d6a78ca09483a5a8d7fbe204362cfc76b
+git -C build/xllc-bindings-libc switch --detach 50d79d4234fc86c1686ce09e9bb50f616554ca48
 make test BINDINGS_DIR="$PWD/build/xllc-bindings-libc/bindings"
 ```
 
