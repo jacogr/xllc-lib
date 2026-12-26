@@ -9,7 +9,7 @@ Source libraries for [xllc](https://github.com/jacogr/xllc).
 
 ## Counted bytes
 
-`lib/bytes.xlls` has no imports or runtime dependencies. Each range is
+`lib/bytes.xlls` has no runtime dependencies. Each range is
 a `ptr(&const i8)` followed by an `i64` byte count. Provide that many
 readable bytes. A zero count permits a null pointer. Embedded zeroes
 are ordinary bytes.
@@ -18,8 +18,10 @@ are ordinary bytes.
   compares both lengths and contents.
 - `@bytes.find_byte(data, len, byte)` takes an `i8` and returns the first
   zero-based `i64` index or `-1` when absent.
-- `@bytes.hash(data, len)` returns the 64-bit FNV-1a hash. The empty
-  range hashes to the offset basis `0xcbf29ce484222325`.
+- `@bytes.hash(data, len)` delegates to `@fnv1a64(data, len)`. Import
+  `@fnv1a64` directly from `lib/hashing/fnv1a.xlls` for the same counted
+  range contract. The empty range hashes to the offset basis
+  `0xcbf29ce484222325`.
 
 ## Borrowed slices and strings
 
