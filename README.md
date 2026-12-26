@@ -430,7 +430,7 @@ slot does nothing. Never release an interior pointer or arena address.
 ## Run the fixtures
 
 Install a [published xllc nightly](https://github.com/jacogr/xllc/releases/tag/nightly)
-with inline test support (verified with `0.0.261226.0951-b798406`) and a native
+with inline test support (verified with `0.0.261226.1146-a27e60c`) and a native
 LLVM toolchain with Clang. Run `make test` with `xllc` on
 `PATH`, or point Make at a local executable and LLVM tools directory.
 
@@ -467,12 +467,16 @@ Without `BINDINGS_DIR`, `make test` runs only the core suite. Use
 `make test-core` to force this mode even with a configured catalogue.
 Core fixtures never receive `-I`. CI runs them before fetching bindings.
 
+The optional suite requires filename-based imports. For example, the
+compiler resolves `<stdlib.h>` to `stdlib.h.xlls` under `BINDINGS_DIR`.
+The pinned catalogue has no binding markers.
+
 To run both suites, check out the same external catalogue as CI and
 pass its bindings directory explicitly. From the library root, run
 
 ```sh
 git clone https://github.com/jacogr/xllc-bindings-libc.git build/xllc-bindings-libc
-git -C build/xllc-bindings-libc switch --detach 50d79d4234fc86c1686ce09e9bb50f616554ca48
+git -C build/xllc-bindings-libc switch --detach 23946a97b9c669dd03e8da684b5883e0f80ddd6b
 make test BINDINGS_DIR="$PWD/build/xllc-bindings-libc/bindings"
 ```
 
