@@ -1,0 +1,53 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../lib/size.xlls" { @size.add, @size.bytes }
+
+; A rejected sum must preserve the previous result, including on unsigned wrap.
+define private i1 @test.add() {
+	~sum: i64 = 42
+	&try @size.add(0, 0, ~sum)
+	&try icmp eq i64 ~sum, 0
+	&try @size.add(9223372036854775806, 1, ~sum)
+	&try icmp eq i64 ~sum, 9223372036854775807
+	&try !@size.add(9223372036854775807, 1, ~sum)
+	&try icmp eq i64 ~sum, 9223372036854775807
+	&try !@size.add(0, 9223372036854775808, ~sum)
+	&try icmp eq i64 ~sum, 9223372036854775807
+	&try !@size.add(-1, 1, ~sum)
+	&ret icmp eq i64 ~sum, 9223372036854775807
+}
+
+; Reject zero stride before division. A high-bit stride still permits zero elements.
+define private i1 @test.empty() {
+	~bytes: i64 = 42
+	&try !@size.bytes(0, 0, ~bytes)
+	&try icmp eq i64 ~bytes, 42
+	&try !@size.bytes(1, 0, ~bytes)
+	&try icmp eq i64 ~bytes, 42
+	&try @size.bytes(0, -1, ~bytes)
+	&ret icmp eq i64 ~bytes, 0
+}
+
+; Test the exact ceiling and the adjacent counts for an eight-byte stride.
+define private i1 @test.bytes() {
+	~bytes: i64 = 42
+	&try @size.bytes(9223372036854775807, 1, ~bytes)
+	&try icmp eq i64 ~bytes, 9223372036854775807
+	&try @size.bytes(1152921504606846975, 8, ~bytes)
+	&try icmp eq i64 ~bytes, 9223372036854775800
+	&try !@size.bytes(1152921504606846976, 8, ~bytes)
+	&try icmp eq i64 ~bytes, 9223372036854775800
+	&try !@size.bytes(1, 9223372036854775808, ~bytes)
+	&try icmp eq i64 ~bytes, 9223372036854775800
+	&try !@size.bytes(-1, 8, ~bytes)
+	&ret icmp eq i64 ~bytes, 9223372036854775800
+}
+
+; Identify the failing group through the process status.
+define i32 @main() {
+	&if !@test.add() { &ret 1 }
+	&if !@test.empty() { &ret 2 }
+	&if !@test.bytes() { &ret 3 }
+	&ret 0
+}
