@@ -175,6 +175,30 @@ checked size failure or failed reallocation returns false. The original
 allocation, contents and header remain intact. The caller must release
 any resources held by live elements and free the latest base exactly once.
 
+## Growable byte buffer
+
+Import `%Buffer` and the operations you need from `lib/buffer.xlls` with
+libc bindings. A zeroed descriptor owns no storage. The initialized prefix
+can contain zero bytes and has no implicit terminator.
+
+- `@buffer.view` borrows the initialized bytes as a `%Str`. Reacquire the
+  view after any successful append or transfer. Reset and destruction
+  invalidate all views.
+- `@buffer.append` copies a readable range outside the destination
+  allocation. An empty input may have a null base. `@buffer.append_byte`
+  adds one byte and `@buffer.append_decimal` renders an unsigned `i64`.
+  Each returns false on growth failure, preserving the allocation, length,
+  contents and existing views.
+- `@buffer.take(buf, owner)` transfers the base to a distinct empty
+  `ptr(i8)` slot and returns a view into that storage. The buffer becomes
+  empty and reusable. Keep the owner live through the last read, then
+  release it once with `@heap.release` from `lib/memory/heap.xlls`.
+- `@buffer.replace(destination, source)` frees the destination and moves
+  the source allocation, length and capacity into it. The source becomes
+  empty and reusable. Use distinct descriptors with independent storage.
+- `@buffer.reset` frees the allocation and zeroes a borrowed descriptor.
+  `@buffer.destroy` consumes the owner and releases its allocation.
+
 ## Writing into a fixed buffer
 
 `@writer.from` in `lib/writer.xlls` borrows a mutable `%Slice(i8)` and
