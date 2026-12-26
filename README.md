@@ -199,6 +199,25 @@ can contain zero bytes and has no implicit terminator.
 - `@buffer.reset` frees the allocation and zeroes a borrowed descriptor.
   `@buffer.destroy` consumes the owner and releases its allocation.
 
+## Formatting borrowed bytes
+
+`lib/fmt.xlls` appends to a caller-owned `%Buffer` using
+[external libc bindings](#optional-libc-fixtures). Pass a template,
+a pointer to `count` readable `%Str` descriptors and the count to
+`@fmt.write(~out, template, args, count)`. A zero count permits null.
+The wrappers `@fmt.write1` through `@fmt.write4` take individual arguments.
+
+Each adjacent `{}` in the template consumes one argument in order.
+Other bytes are literal. Substitutions can be empty, contain NUL or
+include braces. Their bytes are copied verbatim without another scan.
+Keep the template and arguments live and separate from the destination.
+
+The result is `&Fmt::Ok`, `&Fmt::BadArity` for missing or unused arguments,
+or `&Fmt::NoSpace` for a failed append. Failure restores the original
+length and contents. Growth can still invalidate earlier views on either
+outcome. Reacquire them with `@buffer.view` and release the buffer with
+`@buffer.reset` when done.
+
 ## Writing into a fixed buffer
 
 `@writer.from` in `lib/writer.xlls` borrows a mutable `%Slice(i8)` and
