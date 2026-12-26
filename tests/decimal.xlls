@@ -1,0 +1,28 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../lib/encoding/decimal.xlls" { @decimal.u64 }
+
+declare i32 @memcmp(ptr, ptr, i64)
+@maximum = private constant [20 x i8] c"18446744073709551615"
+
+; Verify zero, a change of width and all twenty digits of UINT64_MAX.
+define i32 @main() {
+	~digits: [20 x i8] = zeroinitializer
+	~digits[18] = 42
+	; Zero occupies only the final byte.
+	&if icmp ne i64 &(@decimal.u64(~digits, 0)), 19 { &ret 1 }
+	; Preserve the prefix.
+	&if icmp ne i8 ~digits[18], 42 { &ret 2 }
+	; The empty quotient still yields a digit.
+	&if icmp ne i8 ~digits[19], '0' { &ret 3 }
+	; Ten spans two bytes.
+	&if icmp ne i64 &(@decimal.u64(~digits, 10)), 18 { &ret 4 }
+	; Compare both positions.
+	&if icmp ne i8 ~digits[18], '1' { &ret 5 }
+	; The least significant digit is zero.
+	&if icmp ne i8 ~digits[19], '0' { &ret 6 }
+	; Every bit of the argument contributes to the unsigned result.
+	&if icmp ne i64 &(@decimal.u64(~digits, -1)), 0 { &ret 7 }
+	&ret @memcmp(&addr(~digits[0]), @maximum, 20)
+}

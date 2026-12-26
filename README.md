@@ -148,6 +148,22 @@ byte order at optimization time, leaving a byte swap only for the opposite
 order. For example, bytes `81 92` give `0x9281` with `@load.le16` and
 `0x8192` with `@load.be16`.
 
+## Hexadecimal and decimal conversion
+
+Both modules use caller storage without allocation or a trailing NUL.
+
+- `lib/encoding/hex.xlls` provides `@hex.lower` and `@hex.upper` for the
+  low four bits of an `i8`. Pass a pointer to two writable bytes and an
+  `i8` to `@hex.byte_lower` or `@hex.byte_upper`. The high digit comes first,
+  including a leading zero. `@hex.decode` accepts either ASCII case and
+  returns an `i8` from 0 to 15 or -1 on invalid input.
+  `@hex.decode_byte(first, second, ~byte)` returns false and leaves the
+  output unchanged if either digit is invalid.
+- `lib/encoding/decimal.xlls` provides `@decimal.u64(~digits, value)`.
+  Pass a writable `[20 x i8]` and an unsigned `i64`. The returned index
+  starts the digits in the range `[index, 20)`. Zero writes one digit
+  at index 19. Earlier bytes remain unchanged.
+
 ## Looking up integer keys
 
 `@key.lookup` in `lib/key.xlls` checks one candidate in a direct-mapped

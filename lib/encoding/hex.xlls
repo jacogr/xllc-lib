@@ -1,0 +1,55 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; Encode the low four bits with the requested alphabet.
+define private i8 @hex.digit(i8 %value, i8 %first) {
+	%n = and i8 %value, 15
+	; Both alphabets share digits zero through nine.
+	&if icmp ult i8 %n, 10 { &ret add i8 %n, '0' }
+	&ret add i8 %first, &(sub i8 %n, 10)
+}
+
+; Return one lowercase ASCII digit for the low nibble.
+define i8 @hex.lower(i8 %value) {
+	&ret @hex.digit(%value, 'a')
+}
+
+; Return one uppercase ASCII digit for the low nibble.
+define i8 @hex.upper(i8 %value) {
+	&ret @hex.digit(%value, 'A')
+}
+
+; Write exactly two lowercase digits, most significant first.
+define void @hex.byte_lower(ptr(i8) %dst, i8 %value) {
+	%dst[0] = @hex.lower(&(lshr i8 %value, 4))
+	%dst[1] = @hex.lower(%value)
+	&ret
+}
+
+; Write exactly two uppercase digits, most significant first.
+define void @hex.byte_upper(ptr(i8) %dst, i8 %value) {
+	%dst[0] = @hex.upper(&(lshr i8 %value, 4))
+	%dst[1] = @hex.upper(%value)
+	&ret
+}
+
+; Decode either ASCII case, reserving -1 for a non-digit.
+define i8 @hex.decode(i8 %byte) {
+	%digit = sub i8 %byte, '0'
+	; Decimal digits occupy a contiguous range.
+	&if icmp ult i8 %digit, 10 { &ret %digit }
+	%letter = sub i8 &(or i8 %byte, 32), 'a'
+	; Only the first six letters are valid after folding case.
+	&if icmp ult i8 %letter, 6 { &ret add i8 %letter, 10 }
+	&ret -1
+}
+
+; Leave the caller's byte unchanged if either digit is invalid.
+define i1 @hex.decode_byte(i8 %first, i8 %second, &ref i8 ~byte) {
+	%high = @hex.decode(%first)
+	%low = @hex.decode(%second)
+	; Valid nibbles cannot set the top bit.
+	&try icmp ne i8 &(or i8 %high, %low), -1
+	~byte = or i8 &(shl i8 %high, 4), %low
+	&ret true
+}
