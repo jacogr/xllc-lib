@@ -23,6 +23,26 @@ are ordinary bytes.
   range contract. The empty range hashes to the offset basis
   `0xcbf29ce484222325`.
 
+## Naming storage operations
+
+Choose one spelling per operation. Use the short name when the result is
+unambiguous and name the target when the conversion matters. These are
+naming examples for prospective APIs.
+
+| Name | Contract to document |
+| --- | --- |
+| `as_*` or `.view` | Borrow without allocating. Identify the backing owner and what invalidates the view, including growth that reallocates. |
+| `to_*` or `.clone` | Produce an independent copy. Explain how it allocates, how failure is reported and who releases the result. |
+| `into_*` | Consume the source to produce the target. Specify whether storage is reused and what remains of the source on success and failure. |
+| `.take` | Transfer the contents out of a reusable owner. Describe its reset state, which storage moves or stays and its state on failure. |
+| `.clear` | Reset logical contents while retaining capacity. Say whether existing views remain valid and when writes can overwrite their bytes. |
+
+[`@slice.from` and `@slice.sub`](#borrowed-slices-and-strings) both borrow.
+Copying a `%Str` or `%Slice` copies the pointer and length. If a buffer
+grows and replaces its allocation, every copy still points into the old
+allocation. To keep the bytes across growth, copy them before growing or
+retain an owner that keeps the original allocation live and unchanged.
+
 ## Borrowed slices and strings
 
 `%Slice(T)` holds a `ptr(T)` and an `i64` count of elements. Construct it
@@ -90,8 +110,12 @@ or any view returned by it. `@reader.remaining` and `@reader.empty` report
 the available input.
 
 - `@reader.peek(reader, count)` returns a borrowed prefix at the current
-  position. `@reader.take(reader, count)` also advances on success.
-  Both return `?%Bytes` and accept zero bytes at the exact end.
+  position. `@reader.take(reader, count)` returns the same borrowed range
+  and advances by `count` only on success. Advancing leaves earlier views
+  valid. Both return `?%Bytes` and accept zero bytes at the exact end.
+  This use of `.take` for cursor movement warrants separate naming review
+  because the [owner convention](#naming-storage-operations) implies a
+  transfer. Ownership of the input stays with its original owner.
 - `@reader.byte`, `@reader.le16`, `@reader.be16`, `@reader.le32`,
   `@reader.be32`, `@reader.le64` and `@reader.be64` return optional
   integers and consume their width on success. Zero is a present value.
