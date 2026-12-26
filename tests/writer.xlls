@@ -88,7 +88,7 @@ define private i1 @test.sequence() {
 	&try !@writer.byte(~w, 0)
 	&try icmp eq i64 ~w/pos, 0
 	~data: [3 x i8] = [i8 85, i8 85, i8 85]
-	~w = @writer.from(@slice.from(&addr(~data[0]), &len(~data)))
+	~w = @writer.from(@slice.from(&addr(~data[0]), &countof(~data)))
 	&try @writer.byte(~w, 42)
 	&try icmp eq i64 &(@writer.remaining(~w)), 2
 	&try !@writer.be32(~w, -1)

@@ -21,7 +21,7 @@ define private i1 @test.slots() {
 	&if %bad = @key.lookup(~empty, ~high) { &ret false }
 	~tags: [2 x %Slot] = zeroinitializer
 	~tags[1] = ~high
-	%table = @slice.from<&const %Slot>(&addr(~tags[0]), &len(~tags))
+	%table = @slice.from<&const %Slot>(&addr(~tags[0]), &countof(~tags))
 	&if %collision = @key.lookup(%table, ~other) { &ret false }
 	&if %hit = @key.lookup(%table, ~high) { &ret icmp eq i64 %hit, 1 }
 	&ret false
@@ -37,7 +37,7 @@ define private i1 @test.commands() {
 	~tags: [2 x %Command] = zeroinitializer
 	~tags[0] = ~read
 	~tags[1] = ~write
-	%table = @slice.from<&const %Command>(&addr(~tags[0]), &len(~tags))
+	%table = @slice.from<&const %Command>(&addr(~tags[0]), &countof(~tags))
 	&if %collision = @key.lookup(%table, ~flush) { &ret false }
 	&if %hit = @key.lookup(%table, ~read) { &ret icmp eq i64 %hit, 0 }
 	&ret false
