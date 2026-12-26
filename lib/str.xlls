@@ -1,7 +1,7 @@
 ; Copyright (c) 2026 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
-&import "bytes.xlls" { @bytes.equal }
+&import "bytes.xlls" { @bytes.equal, @bytes.find_byte, @bytes.hash }
 &import "slice.xlls" { %Bytes }
 
 ; File names and text share a counted byte view, with no encoding requirement.
@@ -10,4 +10,22 @@
 ; Compare all bytes including embedded zeroes, without assuming a terminator.
 define i1 @str.equal(%Str %left, %Str %right) {
 	&ret @bytes.equal(%left/data, %left/len, %right/data, %right/len)
+}
+
+; Borrow [start, end) without checking bounds. Require start <= end <= text.len.
+define %Str @str.slice(%Str %text, i64 %start, i64 %end) {
+	~view: %Str
+	~view/data = getelementptr i8, ptr %text/data, i64 %start
+	~view/len = sub i64 %end, %start
+	&ret ~view
+}
+
+; Return the first byte index relative to this view, or -1 if absent.
+define i64 @str.find_byte(%Str %text, i8 %byte) {
+	&ret @bytes.find_byte(%text/data, %text/len, %byte)
+}
+
+; Hash only the borrowed range, including embedded zero bytes.
+define i64 @str.hash(%Str %text) {
+	&ret @bytes.hash(%text/data, %text/len)
 }

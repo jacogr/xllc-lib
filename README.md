@@ -59,6 +59,15 @@ Use `@slice.from<&const i32>` to restrict access to mutable words.
 sequences, including embedded zeroes and invalid UTF-8. File paths keep
 their original bytes. Views provide no trailing terminator.
 
+- `@str.slice(text, start, end)` borrows the unchecked byte range
+  `[start, end)`. Ensure `0 <= start <= end <= text.len` and keep the
+  backing storage alive. An empty tail points at the end of the range.
+  Use `@slice.sub` for a checked start and count.
+- `@str.find_byte(text, byte)` returns the first matching byte index
+  relative to this view, or `-1` when absent.
+- `@str.hash(text)` uses `@bytes.hash` to compute 64-bit FNV-1a over
+  exactly the bytes in the view.
+
 ## UTF-8 traversal
 
 `lib/encoding/utf8.xlls` borrows a counted byte range without allocation.

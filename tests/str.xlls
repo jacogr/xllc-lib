@@ -1,0 +1,33 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../lib/str.xlls" { %Str, @str.slice, @str.equal, @str.find_byte, @str.hash }
+
+; Both null and one-past-end empty views retain their original address.
+define private i1 @test.empty(%Str %text) {
+	%empty = @str.slice(zeroinitializer, 0, 0)
+	&try icmp eq ptr %empty/data, null
+	&try icmp eq i64 &(@str.hash(%empty)), 14695981039346656037
+	%tail = @str.slice(%text, %text/len, %text/len)
+	&try icmp eq i64 %tail/len, 0
+	&try icmp eq ptr %tail/data, &addr(%text/data[%text/len])
+	&ret icmp eq i64 &(@str.find_byte(%tail, 0)), -1
+}
+
+; The excluded prefix and suffix surround a counted binary payload.
+define private i1 @test.range(%Str %text) {
+	%part = @str.slice(%text, 1, 5)
+	&try icmp eq ptr %part/data, &addr(%text/data[1])
+	&try @str.equal(%part, &s"\00\FF\80A")
+	&try icmp eq i64 &(@str.find_byte(%part, 0)), 0
+	&try icmp eq i64 &(@str.find_byte(%part, 128)), 2
+	&try icmp eq i64 &(@str.find_byte(%part, 66)), -1
+	&ret icmp eq i64 &(@str.hash(%part)), 15593135899064997203
+}
+
+; Identify the failing range through the process status.
+define i32 @main() {
+	&if !@test.empty(&s"abc") { &ret 1 }
+	&if !@test.range(&s"B\00\FF\80AB") { &ret 2 }
+	&ret 0
+}
