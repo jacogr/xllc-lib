@@ -1,0 +1,15 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; Compute 64-bit FNV-1a modulo 2^64 over exactly len bytes.
+define i64 @fnv1a64(ptr(&const i8) %data, i64 %len) {
+	~hash: i64 = 14695981039346656037
+	~i: i64 = 0
+	; Empty ranges retain the offset basis. Each byte contributes unsigned bits.
+	&while icmp ult i64 ~i, %len {
+		%byte = zext i8 %data[~i] to i64
+		~hash = mul i64 &(xor i64 ~hash, %byte), 1099511628211
+		~i = add i64 ~i, 1
+	}
+	&ret ~hash
+}

@@ -1,6 +1,8 @@
 ; Copyright (c) 2026 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
+&import "hashing/fnv1a.xlls" { @fnv1a64 }
+
 ; Borrow readable byte ranges for the call. A zero count permits a null pointer.
 define i1 @bytes.equal(ptr(&const i8) %left, i64 %left_len, ptr(&const i8) %right, i64 %right_len) {
 	; Reject unequal lengths before reading either range.
@@ -25,15 +27,7 @@ define i64 @bytes.find_byte(ptr(&const i8) %data, i64 %len, i8 %byte) {
 	&ret -1
 }
 
-; Compute 64-bit FNV-1a modulo 2^64 over exactly len bytes.
+; Use FNV-1a as the default hash for counted byte ranges.
 define i64 @bytes.hash(ptr(&const i8) %data, i64 %len) {
-	~hash: i64 = 14695981039346656037
-	~i: i64 = 0
-	; Empty ranges retain the offset basis. Each byte contributes unsigned bits.
-	&while icmp ult i64 ~i, %len {
-		%byte = zext i8 %data[~i] to i64
-		~hash = mul i64 &(xor i64 ~hash, %byte), 1099511628211
-		~i = add i64 ~i, 1
-	}
-	&ret ~hash
+	&ret @fnv1a64(%data, %len)
 }
