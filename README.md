@@ -235,6 +235,29 @@ byte order at optimization time, leaving a byte swap only for the opposite
 order. For example, bytes `81 92` give `0x9281` with `@load.le16` and
 `0x8192` with `@load.be16`.
 
+## Arena allocation
+
+Import `%Arena`, `@arena.create`, `@arena.alloc` and `@arena.destroy` from
+`lib/memory/arena.xlls` with [libc bindings](#optional-libc-fixtures).
+Use a zero-initialized arena on Linux x86-64, Linux arm64 or macOS arm64.
+These hosts have 64-bit pointers and `size_t`, a 24-byte block header
+and at least eight-byte alignment for libc allocations.
+
+`@arena.create<T>(~arena)` reserves one uninitialized element.
+`@arena.alloc<T>(~arena, count)` reserves a contiguous array. Both return
+null without changing the arena on allocation failure, zero count or
+stride, alignment above eight bytes, or overflow of the signed 64-bit
+index limit during multiplication, rounding or block sizing.
+
+Each allocation rounds up to eight bytes. Growth prepends a block of at
+least 4096 bytes without moving older storage. For read-only accounting,
+walk `head` through `%Arena.Block.previous`. Both `size` and `used` include
+the header, and `used` includes padding. The remaining space is `size - used`.
+
+Keep one owner for the chain. Release nested resources separately.
+`@arena.destroy(~arena)` frees all blocks, invalidates every returned
+address and resets the arena for reuse. Never free individual elements.
+
 ## Hexadecimal and decimal conversion
 
 Both modules use caller storage without allocation or a trailing NUL.
