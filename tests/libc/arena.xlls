@@ -4,65 +4,18 @@
 &import "../../lib/memory/arena.xlls" {
 	%Arena, %Arena.Block, @arena.alloc, @arena.create, @arena.destroy
 }
-&import "../../lib/size.xlls" { &Size.Max }
 
-; Exercise layout, product, padding and header rejection with a live block.
-define private i1 @rejected(&ref %Arena ~arena) {
-	%head = ~arena/head
-	%used = ~arena/head[]/used
-	~empty: ptr([0 x i8]) = @arena.create(~arena)
-	&try icmp eq ptr ~empty, null
-	; Refuse a vector whose alignment exceeds the block guarantee.
-	&try icmp ugt i64 &alignof(<4 x i32>), 8
-	~wide: ptr(<4 x i32>) = @arena.create(~arena)
-	&try icmp eq ptr ~wide, null
-	; Overflow first the product, then rounding, then the header addition.
-	&try icmp eq ptr &(@arena.alloc<i64>(~arena, &Size.Max)), null
-	&try icmp eq ptr &(@arena.alloc<i8>(~arena, &Size.Max)), null
-	&try icmp eq ptr &(@arena.alloc<i64>(~arena, 1152921504606846975)), null
-	; No failed request may advance the cursor or replace the head.
-	&try icmp eq ptr ~arena/head, %head
-	&ret icmp eq i64 ~arena/head[]/used, %used
-}
-
-; Block accounting includes the header and every rounded allocation.
-define private i1 @growth(&ref %Arena ~arena) {
-	&try icmp eq ptr &(@arena.alloc<i8>(~arena, 0)), null
-	&try icmp eq ptr ~arena/head, null
-	~first: ptr(i8) = @arena.create(~arena)
-	&try icmp ne ptr ~first, null
-	~first[] = 42
-	%block = ~arena/head
-	&try icmp eq i64 ~arena/head[]/size, 4096
-	&try icmp eq i64 ~arena/head[]/used, &(add i64 &sizeof(%Arena.Block), 8)
-	&try @rejected(~arena)
-	; An odd request leaves the next word naturally aligned.
-	~word: ptr(i64) = @arena.create(~arena)
-	&try icmp ne ptr ~word, null
-	%address = ptrtoint ptr ~word to i64
-	&try icmp eq i64 &(and i64 %address, 7), 0
-	~word[] = 1234
-	; A large array requires a new contiguous payload and retains the old chain.
-	~large: ptr(i64) = @arena.alloc(~arena, 1024)
-	&try icmp ne ptr ~large, null
-	~large[1023] = 77
-	&try icmp eq ptr ~arena/head[]/previous, %block
-	&try icmp eq i64 ~arena/head[]/size, &(add i64 &sizeof(%Arena.Block), 8192)
-	&try icmp eq i64 ~arena/head[]/used, ~arena/head[]/size
-	; Check the old addresses after writing the last new element.
-	&try icmp eq i8 ~first[], 42
-	&ret icmp eq i64 ~word[], 1234
-}
-
-; Always release the chain, including on an unsuccessful check.
+; Exercise generic allocation with a type declared by an external consumer.
+%Entry = &struct { value: i64 }
 define i32 @main() {
 	~arena: %Arena = zeroinitializer
-	%ok = @growth(~arena)
-	@arena.destroy(~arena)
-	; Destruction restores the empty state.
-	&if icmp ne ptr ~arena/head, null { &ret 1 }
-	@arena.destroy(~arena)
-	; Report the allocation checks only after cleanup.
-	&if !%ok { &ret 2 }
+	&defer @arena.destroy(~arena)
+	~entries: ptr(%Entry) = @arena.alloc(~arena, 2)
+	&if icmp eq ptr ~entries, null { &ret 1 }
+	~entries[1]/value = 42
+	~item: ptr(%Entry) = @arena.create(~arena)
+	&if icmp eq ptr ~item, null { &ret 2 }
+	~item[]/value = ~entries[1]/value
+	&if icmp ne i64 ~item[]/value, 42 { &ret 3 }
 	&ret 0
 }

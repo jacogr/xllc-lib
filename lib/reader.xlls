@@ -80,3 +80,116 @@ define ?i64 @reader.be64(&ref %Reader ~reader) {
 	%part = &try @reader.take(~reader, 8)
 	&ret @load.be64(%part/data)
 }
+
+&cfg(test) {
+	&import "str.xlls" { @str.equal }
+
+	; Commit the cursor only when both fields are present.
+	define private ?i32 @reader.pair(&ref %Reader ~reader) {
+		~trial: %Reader = ~reader
+		%first = &try @reader.byte(~trial)
+		%second = &try @reader.be16(~trial)
+		~reader = ~trial
+		%upper = shl i32 &(zext i8 %first to i32), 16
+		&ret or i32 %upper, &(zext i16 %second to i32)
+	}
+
+	; A consumer can distinguish truncation from a valid zero.
+	%PairError = &enum i8 { Truncated }
+	define private !(%PairError)i32 @reader.required_pair(&ref %Reader ~reader) {
+		&ret &try(&PairError::Truncated) @reader.pair(~reader)
+	}
+}
+
+&test "zero length reads are present on a null input" {
+	~r: %Reader = zeroinitializer
+	&try @reader.empty(~r)
+	%peek = &try @reader.peek(~r, 0)
+	&try icmp eq i64 %peek/len, 0
+	%take = &try @reader.take(~r, 0)
+	&try icmp eq i64 %take/len, 0
+	&try(none) @reader.byte(~r)
+	&try icmp eq i64 ~r/pos, 0
+}
+
+&test "peek borrows a prefix and only a valid take advances" {
+	~r: %Reader = @reader.from(&s"\00abc")
+	&try(success = 0) @reader.byte(~r)
+	%prefix = &try @reader.peek(~r, 2)
+	&try @str.equal(%prefix, &s"ab")
+	&try icmp eq i64 ~r/pos, 1
+	&try(success = 3) @reader.remaining(~r)
+	&try(none) @reader.take(~r, -1)
+	&try icmp eq i64 ~r/pos, 1
+	%rest = &try @reader.take(~r, 3)
+	&try @str.equal(%rest, &s"abc")
+	&try @reader.empty(~r)
+	&try icmp eq i64 ~r/pos, 4
+	%end = &try @reader.peek(~r, 0)
+	&try icmp eq i64 %end/len, 0
+	%empty = &try @reader.take(~r, 0)
+	&try icmp eq i64 %empty/len, 0
+	&try(none) @reader.byte(~r)
+	&try icmp eq i64 ~r/pos, 4
+	~r/pos = -1
+	&try(success = 0) @reader.remaining(~r)
+	&try(none) @reader.take(~r, 0)
+	&try icmp eq i64 ~r/pos, -1
+}
+
+&test "unaligned integer reads consume exactly their width in either byte order" {
+	~r: %Reader = @reader.from(&s"\00\81\92\A3\B4\C5\D6\E7\F8")
+	~r/pos = 1
+	&try(success = u0x81) @reader.byte(~r)
+	&try icmp eq i64 ~r/pos, 2
+	~r/pos = 1
+	&try(success = u0x9281) @reader.le16(~r)
+	&try icmp eq i64 ~r/pos, 3
+	~r/pos = 1
+	&try(success = u0x8192) @reader.be16(~r)
+	&try icmp eq i64 ~r/pos, 3
+	~r/pos = 1
+	&try(success = u0xB4A39281) @reader.le32(~r)
+	&try icmp eq i64 ~r/pos, 5
+	~r/pos = 1
+	&try(success = u0x8192A3B4) @reader.be32(~r)
+	&try icmp eq i64 ~r/pos, 5
+	~r/pos = 1
+	&try(success = u0xF8E7D6C5B4A39281) @reader.le64(~r)
+	&try icmp eq i64 ~r/pos, 9
+	~r/pos = 1
+	&try(success = u0x8192A3B4C5D6E7F8) @reader.be64(~r)
+	&try icmp eq i64 ~r/pos, 9
+	&try @reader.empty(~r)
+	%end = &try @reader.peek(~r, 0)
+	&try icmp eq i64 %end/len, 0
+	%empty = &try @reader.take(~r, 0)
+	&try icmp eq i64 %empty/len, 0
+	&try(none) @reader.byte(~r)
+	&try icmp eq i64 ~r/pos, 9
+}
+
+&test "a short read leaves the next byte available and a failed pair rolls back" {
+	~r: %Reader = @reader.from(&s"\FF\12\34")
+	~r/pos = 1
+	~direct: %Reader = ~r
+	&try(success = 18) @reader.byte(~direct)
+	&try(none) @reader.be16(~direct)
+	&try icmp eq i64 ~direct/pos, 2
+	&try(success = 52) @reader.byte(~direct)
+	%base = ~r/bytes/data
+	&try(none) @reader.pair(~r)
+	&try(failure = &PairError::Truncated) @reader.required_pair(~r)
+	&try icmp eq i64 ~r/pos, 1
+	&try icmp eq ptr ~r/bytes/data, %base
+	&try icmp eq i64 ~r/bytes/len, 3
+	~r/bytes = &s"\FF\12\34\56"
+	&try(success = u0x123456) @reader.pair(~r)
+	&try icmp eq i64 ~r/pos, 4
+}
+
+&test "a required pair can contain zero" {
+	~r: %Reader = @reader.from(&s"\00\00\00")
+	&try(success = 0) @reader.required_pair(~r)
+	&try @reader.empty(~r)
+}

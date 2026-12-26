@@ -87,7 +87,7 @@ jobs:
         run: |
           uname -sm
           "$LLVM_BIN/clang" --version
-      - name: Run core fixtures without bindings
+      - name: Run core inline tests and fixtures without bindings
         run: make test-core
       - name: Check out the external libc catalogue
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -96,5 +96,5 @@ jobs:
           ref: 5246d39d6a78ca09483a5a8d7fbe204362cfc76b
           path: build/xllc-bindings-libc
           persist-credentials: false
-      - name: Run allocation fixtures with explicit bindings
+      - name: Run libc inline tests and fixtures with explicit bindings
         run: make test-libc BINDINGS_DIR="$PWD/build/xllc-bindings-libc/bindings"
