@@ -298,6 +298,26 @@ Both modules use caller storage without allocation or a trailing NUL.
   starts the digits in the range `[index, 20)`. Zero writes one digit
   at index 19. Earlier bytes remain unchanged.
 
+## Borrowed string index
+
+Import `%Index` and its operations from `lib/collections/index.xlls` with
+libc bindings. Start with a zeroed table. Keep each inserted key's bytes
+live and immutable until destruction. The table owns its slots and borrows
+the bytes, including embedded zeroes.
+
+- `@index.find(table, key)` returns the first ID or `-1` for absence.
+- `@index.insert(table, key, id, previous)` accepts IDs from zero through
+  `2^63 - 1`. On success it writes `-1` for a new key or the original ID
+  for a duplicate. A duplicate retains the original backing bytes, even
+  at the growth threshold. Failure preserves the table and `previous`.
+- `@index.reserve(table, count)` reserves for a total entry count. Failure
+  leaves the table unchanged. Insertion and reservation can move the slots.
+- `@index.destroy(table)` releases the slots and restores the zero state.
+
+Slots store the ID plus one so zero means vacant. A lookup probes successive
+slots, wrapping at the end and comparing key bytes on a hash match. Growth
+keeps at least one quarter of the slots vacant.
+
 ## Looking up integer keys
 
 `@key.lookup` in `lib/key.xlls` checks one candidate in a direct-mapped
