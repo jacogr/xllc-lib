@@ -20,6 +20,8 @@ SPDX-License-Identifier: MIT OR Apache-2.0
 
 ## Library and fixtures
 
+- Follow [Naming storage operations](README.md#naming-storage-operations)
+  for borrows, independent copies, transfers and resets.
 - Keep the library optional and independent of the compiler source tree.
   Use syntax available in a published nightly.
 - Use quoted file imports with explicit brace lists. Resolve paths from
