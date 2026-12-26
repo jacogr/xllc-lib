@@ -282,6 +282,23 @@ The caller still supplies a `%Slot` to both `~slot.equal(~other)` and
 helpers while keeping its own key type. See [the lookup fixture](tests/key.xlls)
 for both implementations and collision cases.
 
+## Typed heap storage
+
+Import `@heap.zero` and `@heap.release` from `lib/memory/heap.xlls` with
+[external libc bindings](#optional-libc-fixtures). The supported hosts
+are Linux x86-64, Linux arm64 and macOS arm64 with 64-bit pointers and
+64-bit `size_t`. Borrowed views require no allocator import.
+
+Pass a fresh or null `ptr(T)` slot to `@heap.zero(~slot, count)`. Success
+publishes a caller-owned base with every byte zeroed. Zero count, zero
+element size, alignment above eight bytes, a byte count above 2^63 − 1
+or allocation failure returns false and leaves the slot unchanged.
+A successful call overwrites the slot without freeing its previous value.
+
+Release nested resources first. `@heap.release(~slot)` frees the base,
+invalidates all views into it and sets the slot to null. Releasing a null
+slot does nothing. Never release an interior pointer or arena address.
+
 ## Run the fixtures
 
 Install a [published xllc nightly](https://github.com/jacogr/xllc/releases/tag/nightly)
