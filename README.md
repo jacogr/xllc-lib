@@ -318,6 +318,27 @@ Slots store the ID plus one so zero means vacant. A lookup probes successive
 slots, wrapping at the end and comparing key bytes on a hash match. Growth
 keeps at least one quarter of the slots vacant.
 
+## Ordered string set
+
+Import `%StringSet` from `lib/collections/string_set.xlls` with libc bindings.
+Start with a zeroed set. Both operations return the first zero-based ID for
+a spelling. A duplicate keeps the original bytes and ID without allocating.
+
+- `@string_set.insert(set, key)` borrows the key. Keep its bytes live and
+  immutable until the set is destroyed.
+- `@string_set.intern(set, arena, key)` copies a new spelling into the
+  caller's arena so temporary input can be reused. Interning a duplicate
+  of a borrowed key does not extend its lifetime.
+
+Iterate `items/data` up to `items/len` in first-seen order. IDs survive
+growth. Reacquire slot addresses after insertion attempts, even on failure.
+A failure returns `-1` without publishing an ID but can leave spare capacity
+or consume arena space.
+
+Call `@string_set.destroy(set)` before destroying the arena or releasing
+borrowed keys. It releases the ordered descriptors and index slots and
+restores the set to its zero state.
+
 ## Looking up integer keys
 
 `@key.lookup` in `lib/key.xlls` checks one candidate in a direct-mapped
