@@ -1,0 +1,60 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; Consume one UTF-8 scalar from a nonempty suffix. On failure advance past
+; the maximal invalid prefix, leaving the next possible lead byte untouched.
+define i1 @utf8.next(ptr(&const i8) %data, i64 %len, &ref i64 ~i) {
+	; Never fetch a lead byte at the end of the slice.
+	&try icmp ult i64 ~i, %len
+	%first = %data[~i]
+	~i = add i64 ~i, 1
+	; Single-byte ASCII has no continuation bytes.
+	&if icmp ult i8 %first, 128 { &ret true }
+	; Reject isolated continuation bytes and overlong two-byte leads.
+	&try icmp uge i8 %first, 194
+	; F4 is the last possible lead for a Unicode scalar.
+	&try icmp ule i8 %first, 244
+	~remaining: i64 = 1
+	~low: i8 = 128
+	~high: i8 = 191
+	; Four-byte sequences have restricted second bytes at both extremes.
+	&if icmp uge i8 %first, 240 {
+		~remaining = 3
+		; F0 must encode at least U+10000.
+		&if icmp eq i8 %first, 240 { ~low = 144 }
+		; F4 cannot exceed U+10FFFF.
+		&if icmp eq i8 %first, 244 { ~high = 143 }
+	} &elif icmp uge i8 %first, 224 {
+		; Three-byte sequences must exclude overlong forms and surrogates.
+		~remaining = 2
+		; E0 must encode at least U+0800.
+		&if icmp eq i8 %first, 224 { ~low = 160 }
+		; ED A0 and above would encode a surrogate.
+		&if icmp eq i8 %first, 237 { ~high = 159 }
+	}
+	; Only the first continuation needs the tighter scalar bounds.
+	&while icmp ne i64 ~remaining, 0 {
+		; A truncated prefix ends at the supplied byte count.
+		&try icmp ult i64 ~i, %len
+		; Reject a byte below the required continuation range.
+		&try icmp uge i8 %data[~i], ~low
+		; Reject another lead byte or an out-of-range scalar.
+		&try icmp ule i8 %data[~i], ~high
+		~low = 128
+		~high = 191
+		~i = add i64 ~i, 1
+		~remaining = sub i64 ~remaining, 1
+	}
+	&ret true
+}
+
+; Validate exactly len borrowed bytes, including embedded zeroes.
+define i1 @utf8.valid(ptr(&const i8) %data, i64 %len) {
+	~i: i64 = 0
+	; Empty strings contain no invalid scalar.
+	&while icmp ult i64 ~i, %len {
+		; A single malformed sequence invalidates the whole slice.
+		&try @utf8.next(%data, %len, ~i)
+	}
+	&ret true
+}

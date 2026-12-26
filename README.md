@@ -57,6 +57,20 @@ Use `@slice.from<&const i32>` to restrict access to mutable words.
 sequences, including embedded zeroes and invalid UTF-8. File paths keep
 their original bytes. Views provide no trailing terminator.
 
+## UTF-8 traversal
+
+`lib/encoding/utf8.xlls` borrows a counted byte range without allocation.
+`@utf8.valid(data, len)` checks the entire range. Embedded zeroes are
+valid. Empty input may use a null pointer. `%Str` still permits any bytes.
+
+`@utf8.next(data, len, cursor)` takes a writable `i64` byte index. It
+returns true after consuming one Unicode scalar. At or beyond the end it
+returns false without moving. On malformed input it returns false and
+consumes the maximal prefix that could begin a scalar, or one byte for
+an invalid lead. For example, with `E2 82 41` the first call stops before
+`41`, and the next call consumes that ASCII byte. The caller decides
+whether to reject, replace or continue.
+
 ## Reading a byte stream
 
 `@reader.from(bytes)` in `lib/reader.xlls` borrows a `%Bytes` view and
