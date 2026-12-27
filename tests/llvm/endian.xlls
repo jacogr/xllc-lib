@@ -1,11 +1,11 @@
 ; Copyright (c) 2026 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
-&import "../lib/endian.xlls" {
+&import "../../lib/endian.xlls" {
 	@load.byte, @load.le16, @load.be16,
 	@load.le32, @load.be32, @load.le64, @load.be64
 }
-&import "../lib/endian.xlls" {
+&import "../../lib/endian.xlls" {
 	@store.byte, @store.le16, @store.be16,
 	@store.le32, @store.be32, @store.le64, @store.be64
 }

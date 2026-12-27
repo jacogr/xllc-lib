@@ -1,9 +1,7 @@
 ; Copyright (c) 2026 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
-declare i16 @llvm.bswap.i16(i16)
-declare i32 @llvm.bswap.i32(i32)
-declare i64 @llvm.bswap.i64(i64)
+&import <llvm:bit> { @llvm.bswap.i16, @llvm.bswap.i32, @llvm.bswap.i64 }
 
 ; Lane zero holds the first byte in target memory order. LLVM folds this for
 ; the compilation target, even when the compiler runs on another architecture.

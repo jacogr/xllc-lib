@@ -3,18 +3,22 @@
 
 XLLC ?= xllc
 BINDINGS_DIR ?=
+LLVM_BINDINGS_DIR ?=
 export LLVM_BIN
 
-.PHONY: test test-core test-libc version
+.PHONY: test test-core test-libc test-llvm version
 test: test-core
 ifneq ($(strip $(BINDINGS_DIR)),)
 test: test-libc
+endif
+ifneq ($(strip $(LLVM_BINDINGS_DIR)),)
+test: test-llvm
 endif
 
 version:
 	"$(XLLC)" --version
 
-# Keep executable discovery and output checks identical for both suites.
+# Keep executable discovery and output checks identical for all suites.
 define run_tests
 	@set -e; for src in $(1)/*.xlls; do \
 		name=$$(basename "$$src" .xlls); \
@@ -32,18 +36,28 @@ test-libc: version
 	@mkdir -p build/libc
 	$(call run_tests,tests/libc,build/libc,-I "$(BINDINGS_DIR)")
 
-test-core: version
-	"$(XLLC)" test lib/reader.xlls
-	"$(XLLC)" test lib/writer.xlls
-	@mkdir -p build
-	$(call run_tests,tests,build)
-	@set -e; for src in tests/denied/*.xlls; do \
+define run_denied
+	@set -e; for src in $(1)/denied/*.xlls; do \
 		name=$$(basename "$$src" .xlls); \
 		echo "Checking denied/$$name"; \
 		status=0; \
-		"$(XLLC)" check "$$src" 2>"build/$$name.stderr" || status=$$?; \
-		test "$$status" -eq 1 || { echo "Expected exit 1, got $$status"; cat "build/$$name.stderr"; exit 1; }; \
-		sed -n 's/.*error\[\([^]]*\)\].*/\1/p' "build/$$name.stderr" >"build/$$name.codes"; \
-		tail -n +3 "tests/denied/$$name.codes" >"build/$$name.expected"; \
-		diff -u "build/$$name.expected" "build/$$name.codes" || { cat "build/$$name.stderr"; exit 1; }; \
+		"$(XLLC)" check "$$src" $(3) 2>"$(2)/$$name.stderr" || status=$$?; \
+		test "$$status" -eq 1 || { echo "Expected exit 1, got $$status"; cat "$(2)/$$name.stderr"; exit 1; }; \
+		sed -n 's/.*error\[\([^]]*\)\].*/\1/p' "$(2)/$$name.stderr" >"$(2)/$$name.codes"; \
+		tail -n +3 "$(1)/denied/$$name.codes" >"$(2)/$$name.expected"; \
+		diff -u "$(2)/$$name.expected" "$(2)/$$name.codes" || { cat "$(2)/$$name.stderr"; exit 1; }; \
 	done
+endef
+
+test-core: version
+	@mkdir -p build
+	$(call run_tests,tests,build)
+	$(call run_denied,tests,build)
+
+test-llvm: version
+	@test -n "$(LLVM_BINDINGS_DIR)" && test -d "$(LLVM_BINDINGS_DIR)" || { echo "Set LLVM_BINDINGS_DIR to the LLVM bindings directory" >&2; exit 1; }
+	"$(XLLC)" test lib/reader.xlls -I "llvm=$(LLVM_BINDINGS_DIR)"
+	"$(XLLC)" test lib/writer.xlls -I "llvm=$(LLVM_BINDINGS_DIR)"
+	@mkdir -p build/llvm
+	$(call run_tests,tests/llvm,build/llvm,-I "llvm=$(LLVM_BINDINGS_DIR)")
+	$(call run_denied,tests/llvm,build/llvm,-I "llvm=$(LLVM_BINDINGS_DIR)")
