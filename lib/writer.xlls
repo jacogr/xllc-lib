@@ -1,7 +1,7 @@
 ; Copyright (c) 2026 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
-&import "slice.xlls" { %Slice }
+&import "slice.xlls" { %Slice, @slice.sub }
 &import "endian.xlls" {
 	@store.byte, @store.le16, @store.be16, @store.le32, @store.be32, @store.le64, @store.be64
 }
@@ -25,6 +25,14 @@ define i64 @writer.remaining(%Writer %writer) {
 ; No fixed-width write can fit when capacity is exhausted.
 define i1 @writer.full(%Writer %writer) {
 	&ret icmp eq i64 &(@writer.remaining(%writer)), 0
+}
+
+; Borrow writable bytes without initializing them. Validate before advancing,
+; including for a zero count when the cursor may be past the end.
+define ?%Slice(i8) @writer.take(&ref %Writer ~writer, i64 %count) {
+	%part = &try @slice.sub(~writer/bytes, ~writer/pos, %count)
+	~writer/pos = add i64 ~writer/pos, %count
+	&ret %part
 }
 
 ; Write one byte only when it fits.
@@ -88,4 +96,51 @@ define i1 @writer.be64(&ref %Writer ~writer, i64 %value) {
 	@store.be64(&addr(~writer/bytes/data[%pos]), %value)
 	~writer/pos = add i64 %pos, 8
 	&ret true
+}
+
+&cfg(test) {
+	&import "slice.xlls" { @slice.from }
+}
+
+&test "take advances one cursor and writes through to shared bytes" {
+	%buf: ptr(i8) = alloca i8, i64 3
+	store [3 x i8] c"abc", ptr %buf, align 1
+	~w: %Writer = @writer.from(@slice.from(%buf, 3))
+	~w/pos = 1
+	%copy = ~w
+	%part = &try @writer.take(~w, 2)
+	&try icmp eq i64 ~w/pos, 3
+	&try icmp eq i64 %copy/pos, 1
+	&try icmp eq i64 %part/len, 2
+	&try icmp eq i8 %part/data[0], 'b'
+	%part/data[1] = 'x'
+	&try icmp eq i8 %copy/bytes/data[2], 'x'
+	%end = &try @writer.take(~w, 0)
+	&try icmp eq i64 %end/len, 0
+	&try icmp eq i64 ~w/pos, 3
+}
+
+&test "zero bytes fit a null empty destination" {
+	~w: %Writer = zeroinitializer
+	%part = &try @writer.take(~w, 0)
+	&try icmp eq ptr %part/data, null
+	&try icmp eq i64 %part/len, 0
+	&try icmp eq i64 ~w/pos, 0
+}
+
+&test "short, overflowing and past-end takes preserve the cursor and bytes" {
+	%buf: ptr(i8) = alloca i8, i64 2
+	store i16 1234, ptr %buf, align 1
+	~w: %Writer = @writer.from(@slice.from(%buf, 2))
+	~w/pos = 1
+	&try(none) @writer.take(~w, 2)
+	&try icmp eq i64 ~w/pos, 1
+	&try icmp eq i16 &(load i16, ptr %buf, align 1), 1234
+	&try(none) @writer.take(~w, -1)
+	&try icmp eq i64 ~w/pos, 1
+	&try icmp eq i16 &(load i16, ptr %buf, align 1), 1234
+	~w/pos = 3
+	&try(none) @writer.take(~w, 0)
+	&try icmp eq i64 ~w/pos, 3
+	&try icmp eq i16 &(load i16, ptr %buf, align 1), 1234
 }

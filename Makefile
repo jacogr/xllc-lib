@@ -34,6 +34,7 @@ test-libc: version
 
 test-core: version
 	"$(XLLC)" test lib/reader.xlls
+	"$(XLLC)" test lib/writer.xlls
 	@mkdir -p build
 	$(call run_tests,tests,build)
 	@set -e; for src in tests/denied/*.xlls; do \

@@ -225,15 +225,23 @@ starts at position zero. The caller owns the buffer. Its length is the
 capacity in bytes. Use `@writer.remaining` to check the available space
 or `@writer.full` to test for exhaustion.
 
+`@writer.take(~writer, count)` returns an optional writable `%Slice(i8)`
+borrowed from the current position. Success advances the cursor immediately
+without allocating, copying or initializing bytes. Complete other fallible
+checks before taking the range. A zero count succeeds at the exact end,
+including on an empty null-backed slice. A position past the end or a count
+larger than the remaining capacity returns `none` and leaves both the cursor
+and bytes unchanged.
+
 `@writer.byte`, `@writer.le16`, `@writer.be16`, `@writer.le32`,
 `@writer.be32`, `@writer.le64` and `@writer.be64` take the writer first
 and an integer of the matching width second. Each returns `true` after
 writing the complete value and advancing the cursor. Insufficient space
 returns `false` and leaves the bytes and position unchanged.
 
-Copies of a writer share the destination. Restoring a saved cursor cannot
-undo writes. Check total capacity before writing a multi-field record
-that must fit as a unit.
+Writer copies have independent cursors and share the destination. Restoring
+a saved cursor cannot undo writes. Check total capacity before writing a
+multi-field record that must fit as a unit.
 
 ```llvm
 &import "../lib/writer.xlls" { %Writer, @writer.remaining, @writer.byte, @writer.be16 }
@@ -439,12 +447,13 @@ make test XLLC=/path/to/bin/xllc LLVM_BIN=/path/to/llvm/bin
 ```
 
 On macOS, set `export SDKROOT="$(xcrun --show-sdk-path)"` if Clang needs
-the SDK path. Make prints the compiler version and runs the Reader tests
+the SDK path. Make prints the compiler version and runs the Reader and Writer tests
 without a binding catalogue. Run a single file or filter its descriptions
 with the native command.
 
 ```sh
 xllc test lib/reader.xlls
+xllc test lib/writer.xlls
 xllc test lib/reader.xlls --filter "short read" --json
 ```
 
