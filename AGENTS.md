@@ -24,10 +24,11 @@ SPDX-License-Identifier: MIT OR Apache-2.0
   for borrows, independent copies, transfers and resets.
 - Keep the library optional and independent of the compiler source tree.
   Use syntax available in a published nightly.
-- Use quoted file imports with explicit brace lists. Resolve paths from
+- Use quoted file imports for local modules and named roots for LLVM,
+  with explicit brace lists. Resolve paths from
   the importing file, as in `tests/smoke.xlls`.
 - Put named behavior checks beside the implementation. Guard test-only
-  helpers and imports with `&cfg(test)`. Keep the inline roots in `test-core`
+  helpers and imports with `&cfg(test)`. Keep the inline roots in `test-llvm`
   and `test-libc` disjoint. Run `xllc test` once per file or directory and
   keep programs with `@main` in the external fixture suite.
 - Pair each executable `tests/<name>.xlls` with `tests/<name>.stdout`.
@@ -35,9 +36,10 @@ SPDX-License-Identifier: MIT OR Apache-2.0
   exact output including its final newline. Keep case data in these files
   and keep the Make recipe independent of individual cases.
 - Keep core fixtures independent of binding catalogues. Put libc-dependent
-  executables and matching stdout files in `tests/libc/`. Use
-  `make test BINDINGS_DIR=/path/to/bindings` to run both suites.
-- Pair each rejected `tests/denied/<name>.xlls` with a `.codes` file.
+  executables in `tests/libc/` and endian, reader and writer cases in
+  `tests/llvm/`. Set `BINDINGS_DIR` and `LLVM_BINDINGS_DIR` to the respective
+  family directories to run all three suites.
+- Pair each rejected `denied/<name>.xlls` with a `.codes` file.
   After the two license lines, list one expected diagnostic code per line
   in order. The check must exit with status 1.
 - Run `make test` from a clean checkout and record the printed compiler

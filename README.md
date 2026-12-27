@@ -104,6 +104,8 @@ whether to reject, replace or continue.
 
 ## Reading a byte stream
 
+This module imports `endian`. Pass the [LLVM binding root](#llvm-fixtures) when compiling a consumer.
+
 `@reader.from(bytes)` in `lib/reader.xlls` borrows a `%Bytes` view and
 starts at byte position zero. Keep the input alive while using the reader
 or any view returned by it. `@reader.remaining` and `@reader.empty` report
@@ -220,6 +222,8 @@ outcome. Reacquire them with `@buffer.view` and release the buffer with
 
 ## Writing into a fixed buffer
 
+This module imports `endian`. Pass the [LLVM binding root](#llvm-fixtures) when compiling a consumer.
+
 `@writer.from` in `lib/writer.xlls` borrows a mutable `%Slice(i8)` and
 starts at position zero. The caller owns the buffer. Its length is the
 capacity in bytes. Use `@writer.remaining` to check the available space
@@ -254,6 +258,10 @@ define i1 @header(&ref %Writer ~writer, i8 %kind, i16 %size) {
 ```
 
 ## Unchecked byte access
+
+`lib/endian.xlls` selects the 16-, 32- and 64-bit byte swaps from `<llvm:bit>`.
+Pass `-I llvm=path/to/xllc-bindings/bindings/llvm`, including when the import
+comes through a reader or writer. The committed declarations are sufficient.
 
 Import only the operations you use from `lib/endian.xlls`. For example,
 this function copies a four-byte field from big-endian to little-endian
@@ -438,7 +446,7 @@ slot does nothing. Never release an interior pointer or arena address.
 ## Run the fixtures
 
 Install a [published xllc nightly](https://github.com/jacogr/xllc/releases/tag/nightly)
-with inline test support (verified with `0.0.261226.1146-a27e60c`) and a native
+with inline test support (verified with `0.0.261227.1138-ed6c8c9`) and a native
 LLVM toolchain with Clang. Run `make test` with `xllc` on
 `PATH`, or point Make at a local executable and LLVM tools directory.
 
@@ -447,56 +455,50 @@ make test XLLC=/path/to/bin/xllc LLVM_BIN=/path/to/llvm/bin
 ```
 
 On macOS, set `export SDKROOT="$(xcrun --show-sdk-path)"` if Clang needs
-the SDK path. Make prints the compiler version and runs the Reader and Writer tests
-without a binding catalogue. Run a single file or filter its descriptions
-with the native command.
+the SDK path. Make prints the compiler version. With no catalogue paths,
+`make test` runs the core fixtures. `make test-core` always runs them without
+import roots. CI checks the core before fetching bindings.
 
-```sh
-xllc test lib/reader.xlls
-xllc test lib/writer.xlls
-xllc test lib/reader.xlls --filter "short read" --json
-```
+Make builds executable fixtures and compares stdout with the matching
+`.stdout` file, skipping the two license lines. For each `denied/` fixture,
+Make checks the diagnostic codes in the matching `.codes` file. Outputs stay
+in `build/` or the corresponding family subdirectory.
 
-The small Reader and Arena consumers still check imports across module
-boundaries. Keep executable roots with `@main` out of inline discovery.
-Make builds each `tests/*.xlls`
-as a native executable, runs it and compares stdout with the matching
-`.stdout` file. Only the two license lines are skipped in the expected
-file. Executables, actual output and comparison files stay in `build/`.
-For sources in `tests/denied/`, Make checks that compilation fails with
-the diagnostic codes listed in the matching `.codes` file.
-
-The endian fixture checks loads against fixed bytes and stores against
-independent byte vectors at offset one. `lib/smoke.xlls` is a test
-provider with no supported API.
-
-### Optional libc fixtures
-
-Without `BINDINGS_DIR`, `make test` runs only the core suite. Use
-`make test-core` to force this mode even with a configured catalogue.
-Core fixtures never receive `-I`. CI runs them before fetching bindings.
-
-The optional suite requires filename-based imports. For example, the
-compiler resolves `<stdlib.h>` to `stdlib.h.xlls` under `BINDINGS_DIR`.
-
-To run both suites, pass the external catalogue’s `bindings/libc` directory
-as the import root. From the library root, run the following commands.
-If `build/xllc-bindings` already exists, replace the clone command with
-`git -C build/xllc-bindings fetch origin master`.
+CI uses one bindings revision on Linux x86-64, Linux arm64 and macOS arm64.
+To run all three suites with the same revision, run these commands from the
+library root. For an existing checkout, fetch `origin master` in place of
+the clone step.
 
 ```sh
 git clone https://github.com/jacogr/xllc-bindings.git build/xllc-bindings
-git -C build/xllc-bindings switch --detach 93d89d9c154ee95e6bcb47b5a92a93b76d5e6517
-make test BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc"
+git -C build/xllc-bindings switch --detach f0367f0ddda0305786b19904eccb95355c129587
+export BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc"
+export LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
+make test
 ```
 
-Use `make test-libc BINDINGS_DIR=...` for just the allocation suite.
-Make runs `xllc test lib/memory -I "$BINDINGS_DIR"` for the Arena cases.
-This directory and the external `tests/libc/*.xlls` consumers receive the
-catalogue explicitly. The consumers follow the same stdout convention and
-put outputs under `build/libc/`. The allocation
-fixture checks zero initialization and releases the successful result.
-CI runs both suites on Linux x86-64, Linux arm64 and macOS arm64.
+### LLVM fixtures
+
+Set `LLVM_BINDINGS_DIR` as above to include the endian, reader and writer
+checks. Each consumer receives only the named LLVM root. These commands
+run the suite or one filtered inline test.
+
+```sh
+make test-llvm
+xllc test lib/reader.xlls -I "llvm=$LLVM_BINDINGS_DIR" --filter "short read" --json
+```
+
+The [endian fixture](tests/llvm/endian.xlls) compares loads and stores with
+independent byte vectors at offset one. The reader and writer inline tests
+run separately from the executable and rejection cases in `tests/llvm/`.
+
+### Optional libc fixtures
+
+Set `BINDINGS_DIR` to include the allocation suite. `make test-libc` runs
+`xllc test lib/memory -I "$BINDINGS_DIR"` and the executable consumers
+under `tests/libc/`. The compiler resolves `<stdlib.h>` to `stdlib.h.xlls`
+under this root. Consumers using both allocation and cursor modules need
+both `-I "$BINDINGS_DIR"` and `-I "llvm=$LLVM_BINDINGS_DIR"`.
 
 CI reads the nightly version pointer once per run. Linux x86-64, Linux
 arm64 and macOS arm64 jobs download the matching archives, verify SHA-256
