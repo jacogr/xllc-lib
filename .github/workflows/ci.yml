@@ -93,8 +93,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: jacogr/xllc-bindings
-          ref: 58dc62f3b477ffabee96092533c7d0740557edeb
+          ref: 93d89d9c154ee95e6bcb47b5a92a93b76d5e6517
           path: build/xllc-bindings
           persist-credentials: false
       - name: Run libc inline tests and fixtures with explicit bindings
-        run: make test-libc BINDINGS_DIR="$PWD/build/xllc-bindings/bindings"
+        run: make test-libc BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc"
