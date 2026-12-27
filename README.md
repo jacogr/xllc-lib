@@ -479,15 +479,15 @@ Core fixtures never receive `-I`. CI runs them before fetching bindings.
 The optional suite requires filename-based imports. For example, the
 compiler resolves `<stdlib.h>` to `stdlib.h.xlls` under `BINDINGS_DIR`.
 
-To run both suites, use the same external checkout as CI. Pass its shared
-`bindings/` directory as the single import root. If you have an older
-`build/xllc-bindings-libc` checkout, you can leave it in place. From the
-library root, run
+To run both suites, pass the external catalogue’s `bindings/libc` directory
+as the import root. From the library root, run the following commands.
+If `build/xllc-bindings` already exists, replace the clone command with
+`git -C build/xllc-bindings fetch origin master`.
 
 ```sh
 git clone https://github.com/jacogr/xllc-bindings.git build/xllc-bindings
-git -C build/xllc-bindings switch --detach 58dc62f3b477ffabee96092533c7d0740557edeb
-make test BINDINGS_DIR="$PWD/build/xllc-bindings/bindings"
+git -C build/xllc-bindings switch --detach 93d89d9c154ee95e6bcb47b5a92a93b76d5e6517
+make test BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc"
 ```
 
 Use `make test-libc BINDINGS_DIR=...` for just the allocation suite.
