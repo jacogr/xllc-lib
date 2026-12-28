@@ -172,10 +172,16 @@ the previous capacity, raising it to the requested total if larger.
 Reacquire pointers and views after growth, even if the address looks
 unchanged. Initialize new elements before increasing `len`.
 
-A zero element size, alignment above eight bytes, length above capacity,
-checked size failure or failed reallocation returns false. The original
+A zero element size, alignment above 64 bytes, length above capacity,
+checked size failure or failed allocation returns false. The original
 allocation, contents and header remain intact. The caller must release
 any resources held by live elements and free the latest base exactly once.
+
+Elements with alignment up to eight bytes use `realloc`. For 16, 32 or
+64 bytes, growth uses `aligned_alloc`, copies only the initialized prefix
+and frees the old base. Both allocations must fit in memory during the
+copy. The element stride already includes padding to its ABI alignment.
+Provide a base suitable for the element type even when reusing capacity.
 
 ## Growable byte buffer
 
@@ -305,11 +311,13 @@ and at least eight-byte alignment for libc allocations.
 `@arena.create<T>(~arena)` reserves one uninitialized element.
 `@arena.alloc<T>(~arena, count)` reserves a contiguous array. Both return
 null without changing the arena on allocation failure, zero count or
-stride, alignment above eight bytes, or overflow of the signed 64-bit
+stride, alignment above 64 bytes, or overflow of the signed 64-bit
 index limit during multiplication, rounding or block sizing.
 
-Each allocation rounds up to eight bytes. Growth prepends a block of at
-least 4096 bytes without moving older storage. For read-only accounting,
+Ordinary allocations round up to eight bytes. For 16, 32 or 64 bytes,
+the arena pads the actual cursor address to the next suitable boundary.
+This costs at most 8, 24 or 56 bytes respectively. Growth prepends a block
+of at least 4096 bytes without moving older storage. For read-only accounting,
 walk `head` through `%Arena.Block.previous`. Both `size` and `used` include
 the header, and `used` includes padding. The remaining space is `size - used`.
 
@@ -435,9 +443,12 @@ are Linux x86-64, Linux arm64 and macOS arm64 with 64-bit pointers and
 
 Pass a fresh or null `ptr(T)` slot to `@heap.zero(~slot, count)`. Success
 publishes a caller-owned base with every byte zeroed. Zero count, zero
-element size, alignment above eight bytes, a byte count above 2^63 − 1
+element size, alignment above 64 bytes, a byte count above 2^63 − 1
 or allocation failure returns false and leaves the slot unchanged.
 A successful call overwrites the slot without freeing its previous value.
+Elements with alignment up to eight bytes use `calloc`. For 16, 32 or
+64 bytes, the library clears the entire `aligned_alloc` result with
+`memset`. Both paths return a base compatible with `free`.
 
 Release nested resources first. `@heap.release(~slot)` frees the base,
 invalidates all views into it and sets the slot to null. Releasing a null
@@ -446,7 +457,7 @@ slot does nothing. Never release an interior pointer or arena address.
 ## Run the fixtures
 
 Install a [published xllc nightly](https://github.com/jacogr/xllc/releases/tag/nightly)
-with inline test support (verified with `0.0.261227.1138-ed6c8c9`) and a native
+with aligned record support (verified with `0.0.261228.2054-5408478`) and a native
 LLVM toolchain with Clang. Run `make test` with `xllc` on
 `PATH`, or point Make at a local executable and LLVM tools directory.
 

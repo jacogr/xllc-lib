@@ -1,0 +1,96 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/array.xlls" { %Array, @array.reserve }
+&import "../../lib/memory/arena.xlls" { %Arena, @arena.alloc, @arena.create, @arena.destroy }
+&import "../../lib/memory/heap.xlls" { @heap.zero, @heap.release }
+
+%Counter = &struct align 64 { value: i64 }
+%Pair = &struct align 32 { first: i64, last: i64 }
+
+define private i1 @aligned(ptr %base, i64 %mask) {
+	&try icmp ne ptr %base, null
+	%address = ptrtoint ptr %base to i64
+	&ret icmp eq i64 &(and i64 %address, %mask), 0
+}
+
+; An odd start, a different alignment and a block change exercise both cursors.
+define private i1 @mixed() {
+	~arena: %Arena = zeroinitializer
+	&defer @arena.destroy(~arena)
+	~byte: ptr(i8) = @arena.create(~arena)
+	&try icmp ne ptr ~byte, null
+	~byte[] = 9
+	%first = ~arena/head
+	~pair: ptr(%Pair) = @arena.create(~arena)
+	&try @aligned(~pair, 31)
+	~pair[]/last = 27
+	~items: ptr(%Counter) = @arena.alloc(~arena, 2)
+	&try @aligned(~items, 63)
+	&try icmp eq ptr ~arena/head, %first
+	%next = getelementptr i8, ptr ~items, i64 64
+	&try icmp eq ptr &addr(~items[1]), %next
+	~items[1]/value = 42
+	~large: ptr(%Counter) = @arena.alloc(~arena, 100)
+	&try @aligned(~large, 63)
+	&try icmp ne ptr ~arena/head, %first
+	~large[99]/value = 77
+	%head = ~arena/head
+	%used = ~arena/head[]/used
+	; The product fits but worst-case padding and the header do not.
+	&try icmp eq ptr &(@arena.alloc<%Counter>(~arena, 144115188075855871)), null
+	&try icmp eq ptr ~arena/head, %head
+	&try icmp eq i64 ~arena/head[]/used, %used
+	&try icmp eq i8 ~byte[], 9
+	&try icmp eq i64 ~pair[]/last, 27
+	&try icmp eq i64 ~items[1]/value, 42
+	&ret icmp eq i64 ~large[99]/value, 77
+}
+
+; Start with a cleared heap allocation, then grow it as a live array.
+define private i1 @grow(&ref %Array(%Counter) ~items) {
+	&try @heap.zero(~items/data, 2)
+	&try @aligned(~items/data, 63)
+	~items/cap = 2
+	~items/len = 2
+	&try icmp eq i64 ~items/data[0]/value, 0
+	&try icmp eq i64 ~items/data[1]/value, 0
+	~items/data[0]/value = 11
+	~items/data[1]/value = 42
+	&try @array.reserve(~items/data, ~items/cap, 2, 1)
+	&try @aligned(~items/data, 63)
+	&try icmp eq i64 ~items/cap, 4
+	%base = ~items/data
+	&try @array.reserve(~items/data, ~items/cap, 2, 2)
+	&try icmp eq ptr ~items/data, %base
+	; Capacity in elements fits but conversion to bytes overflows.
+	&try !@array.reserve(~items/data, ~items/cap, 2, 144115188075855872)
+	&try icmp eq ptr ~items/data, %base
+	&try icmp eq i64 ~items/cap, 4
+	&try icmp eq i64 ~items/data[0]/value, 11
+	&ret icmp eq i64 ~items/data[1]/value, 42
+}
+
+; A fresh array starts with no prefix to copy or owner to release.
+define private i1 @fresh(&ref %Array(i128) ~items) {
+	&try @array.reserve(~items/data, ~items/cap, 0, 1)
+	&try @aligned(~items/data, 15)
+	~items/data[0] = 42
+	&try @array.reserve(~items/data, ~items/cap, 1, 16)
+	&try @aligned(~items/data, 15)
+	&ret icmp eq i128 ~items/data[0], 42
+}
+
+define i32 @main() {
+	&if !@mixed() { &ret 1 }
+	~items: %Array(%Counter) = zeroinitializer
+	%ok = @grow(~items)
+	@heap.release(~items/data)
+	&if !%ok { &ret 2 }
+	&if icmp ne ptr ~items/data, null { &ret 3 }
+	~words: %Array(i128) = zeroinitializer
+	%fresh = @fresh(~words)
+	@heap.release(~words/data)
+	&if !%fresh { &ret 4 }
+	&ret 0
+}

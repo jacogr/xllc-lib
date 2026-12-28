@@ -47,9 +47,9 @@ define private i1 @test.reject(&ref %Array(i64) ~items) {
 ; Reject unsupported layouts even when no storage is requested.
 define private i1 @test.layout() {
 	~empty: %Array([0 x i8]) = zeroinitializer
-	~wide: %Array(<4 x i32>) = zeroinitializer
+	~wide: %Array(<32 x i32>) = zeroinitializer
 	&try !@array.reserve(~empty/data, ~empty/cap, 0, 0)
-	&try icmp ugt i64 &alignof(<4 x i32>), 8
+	&try icmp ugt i64 &alignof(<32 x i32>), 64
 	&try !@array.reserve(~wide/data, ~wide/cap, 0, 0)
 	&ret true
 }

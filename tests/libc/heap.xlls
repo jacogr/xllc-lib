@@ -9,7 +9,7 @@ define private i1 @rejected() {
 	~marker: i64 = 42
 	~slot: ptr(i64) = &addr(~marker)
 	~empty: ptr([0 x i8]) = null
-	~wide: ptr(<4 x i32>) = null
+	~wide: ptr(<32 x i32>) = null
 	; Empty and overflowing requests cannot reach calloc.
 	&try !@heap.zero(~slot, 0)
 	&try icmp eq ptr ~slot, &addr(~marker)
@@ -18,7 +18,7 @@ define private i1 @rejected() {
 	; Unsupported element layouts cannot produce owners.
 	&try !@heap.zero(~empty, 1)
 	&try icmp eq ptr ~empty, null
-	&try icmp ugt i64 &alignof(<4 x i32>), 8
+	&try icmp ugt i64 &alignof(<32 x i32>), 64
 	&try !@heap.zero(~wide, 1)
 	&ret icmp eq ptr ~wide, null
 }
