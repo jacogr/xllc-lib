@@ -2,15 +2,16 @@
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
 &import "size.xlls" { @size.add, @size.bytes }
-&import <stdlib.h> { @realloc }
+&import <stdlib.h> { @aligned_alloc, @free, @realloc }
+&import <string.h> { @memcpy }
 &include "array_type.xlls"
 
 ; Reserve extra elements without publishing a new length. Reacquire addresses
 ; after success. On failure the caller still owns the original allocation.
 ; The writable slot determines the element layout, including nested access.
 define<T> i1 @array.reserve(&ref ptr(T) ~data, &ref i64 ~cap, i64 %len, i64 %extra) {
-	; Match the eight-byte alignment guarantee of the supported allocators.
-	&try icmp ule i64 &alignof(T), 8
+	; Reject unsupported layouts even when capacity would suffice.
+	&try icmp ule i64 &alignof(T), 64
 	~bytes: i64
 	; Reject zero stride and impossible capacities even when reusing storage.
 	&try @size.bytes(~cap, &sizeof(T), ~bytes)
@@ -30,12 +31,23 @@ define<T> i1 @array.reserve(&ref ptr(T) ~data, &ref i64 ~cap, i64 %len, i64 %ext
 	}
 	; A large append can skip several growth steps in one allocation.
 	&if icmp ult i64 ~next, ~need { ~next = ~need }
-	; Capacity is in elements while realloc accepts bytes.
+	; Capacity is in elements while both allocators accept bytes.
 	&try @size.bytes(~next, &sizeof(T), ~bytes)
-	%data = @realloc(~data, ~bytes)
+	; realloc cannot preserve over-alignment. Keep the old base live until
+	; allocation succeeds and copy only the initialized elements.
+	~next_data: ptr(T)
+	&if icmp ugt i64 &alignof(T), 8 {
+		~next_data = @aligned_alloc(&alignof(T), ~bytes)
+		&try icmp ne ptr ~next_data, null
+		; len <= cap and the original byte count was checked above.
+		&if icmp ne i64 %len, 0 { @memcpy(~next_data, ~data, &(mul i64 %len, &sizeof(T))) }
+		@free(~data)
+	} &else {
+		~next_data = @realloc(~data, ~bytes)
+		&try icmp ne ptr ~next_data, null
+	}
 	; Commit the pointer and capacity together only on success.
-	&try icmp ne ptr %data, null
-	~data = %data
+	~data = ~next_data
 	~cap = ~next
 	&ret true
 }

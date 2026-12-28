@@ -2,7 +2,8 @@
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
 &import "../size.xlls" { @size.bytes }
-&import <stdlib.h> { @calloc, @free }
+&import <stdlib.h> { @aligned_alloc, @calloc, @free }
+&import <string.h> { @memset }
 
 ; Supply a fresh or empty base slot. Failure leaves it untouched.
 ; Release successful allocations with @heap.release.
@@ -10,10 +11,18 @@ define<T> i1 @heap.zero(&ref ptr(T) ~out, i64 %count) {
 	; Empty requests have no owner regardless of the host calloc convention.
 	&if icmp eq i64 %count, 0 { &ret false }
 	; Require the same alignment guarantee as subsequent array growth.
-	&if icmp ugt i64 &alignof(T), 8 { &ret false }
+	&if icmp ugt i64 &alignof(T), 64 { &ret false }
 	~bytes: i64
 	; Reject zero stride and byte counts outside the signed index range.
 	&try @size.bytes(%count, &sizeof(T), ~bytes)
+	; The ABI stride is a multiple of the requested alignment.
+	&if icmp ugt i64 &alignof(T), 8 {
+		%aligned = @aligned_alloc(&alignof(T), ~bytes)
+		&try icmp ne ptr %aligned, null
+		@memset(%aligned, 0, ~bytes)
+		store ptr %aligned, ptr &addr(~out)
+		&ret true
+	}
 	; Publish only a successful allocation to the caller's empty base slot.
 	&if %data = @calloc(1, ~bytes) {
 		store ptr %data, ptr &addr(~out)

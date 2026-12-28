@@ -25,37 +25,55 @@ define private i1 @arena.grow(&ref %Arena ~arena, i64 %bytes) {
 	&ret true
 }
 
-; Allocate count elements with up to eight-byte alignment. Return null for
-; an empty request, invalid size or allocation failure. The arena owns the bytes.
-define private ptr @arena.raw(&ref %Arena ~arena, i64 %count, i64 %stride) {
-	; Empty lists need neither a block nor an address.
+; Compute padding from the actual cursor. The block base need only be
+; eight-byte aligned, so rounding the used count alone is insufficient.
+define private i64 @arena.padding(&ref %Arena.Block ~block, i64 %alignment) {
+	%cursor = getelementptr i8, ptr &addr(~block), i64 ~block/used
+	%bits = ptrtoint ptr %cursor to i64
+	&ret and i64 &(sub i64 0, %bits), &(sub i64 %alignment, 1)
+}
+
+; Allocate count elements. A failed request never advances the live cursor.
+define private ptr @arena.raw(&ref %Arena ~arena, i64 %count, i64 %stride, i64 %alignment) {
 	&if icmp eq i64 %count, 0 { &ret null }
+	&if icmp ugt i64 %alignment, 64 { &ret null }
 	~bytes: i64
-	; Reject an unrepresentable payload before computing padding.
 	&if !@size.bytes(%count, %stride, ~bytes) { &ret null }
-	; Round up so an odd-sized record cannot misalign the next one.
-	&if !@size.add(~bytes, 7, ~bytes) { &ret null }
-	~bytes = and i64 ~bytes, -8
+	; Keep every cursor on an eight-byte boundary. Wider strides already
+	; include tail padding and are multiples of their ABI alignment.
+	%wide = icmp ugt i64 %alignment, 8
+	&if !%wide {
+		&if !@size.add(~bytes, 7, ~bytes) { &ret null }
+		~bytes = and i64 ~bytes, -8
+	}
 	~available: i64 = 0
-	; A fresh arena has no header to read.
+	~pad: i64 = 0
 	&if icmp ne ptr ~arena/head, null {
 		~available = sub i64 ~arena/head[]/size, ~arena/head[]/used
+		&if %wide {
+			~pad = @arena.padding(~arena/head[], %alignment)
+			; Do not subtract padding that extends beyond the block.
+			&if icmp ult i64 ~available, ~pad { ~available = 0 } &else { ~available = sub i64 ~available, ~pad }
+		}
 	}
-	; Never resize a live block, even when only one more byte is needed.
+	; A fresh block needs at most alignment minus eight bytes of padding.
 	&if icmp ult i64 ~available, ~bytes {
-		; Propagate allocation failure before changing the cursor.
-		&if !@arena.grow(~arena, ~bytes) { &ret null }
+		~required: i64 = ~bytes
+		&if %wide {
+			&if !@size.add(~bytes, &(sub i64 %alignment, 8), ~required) { &ret null }
+		}
+		&if !@arena.grow(~arena, ~required) { &ret null }
+		&if %wide { ~pad = @arena.padding(~arena/head[], %alignment) }
 	}
-	%slot = getelementptr i8, ptr ~arena/head, i64 ~arena/head[]/used
-	~arena/head[]/used = add i64 ~arena/head[]/used, ~bytes
+	%start = add i64 ~arena/head[]/used, ~pad
+	%slot = getelementptr i8, ptr ~arena/head, i64 %start
+	~arena/head[]/used = add i64 %start, ~bytes
 	&ret %slot
 }
 
 ; Return uninitialized elements owned by the arena until destruction.
 define<T> ptr(T) @arena.alloc(&ref %Arena ~arena, i64 %count) {
-	; Block starts and padded offsets guarantee only eight-byte alignment.
-	&if icmp ugt i64 &alignof(T), 8 { &ret null }
-	&ret @arena.raw(~arena, %count, &sizeof(T))
+	&ret @arena.raw(~arena, %count, &sizeof(T), &alignof(T))
 }
 
 ; A single record uses the same layout checks as a counted allocation.
@@ -89,8 +107,8 @@ define void @arena.destroy(&ref %Arena ~arena) {
 	%used = ~arena/head[]/used
 	~empty: ptr([0 x i8]) = @arena.create(~arena)
 	&try icmp eq ptr ~empty, null
-	&try icmp ugt i64 &alignof(<4 x i32>), 8
-	~wide: ptr(<4 x i32>) = @arena.create(~arena)
+	&try icmp ugt i64 &alignof(<32 x i32>), 64
+	~wide: ptr(<32 x i32>) = @arena.create(~arena)
 	&try icmp eq ptr ~wide, null
 	; Overflow the product, the rounding and the header addition in turn.
 	&try icmp eq ptr &(@arena.alloc<i64>(~arena, &Size.Max)), null
