@@ -1052,6 +1052,28 @@ below-1× target before rounding. Timing is informational. Each row of
 `rounds.txt` records size, offset, round, calls and total nanoseconds for
 direct, historical, streaming, blake2b_simd and libsodium in that order.
 
+### BLAKE3 comparisons
+
+Run `make bench-blake3 LLVM_BINDINGS_DIR=path/to/bindings/llvm` with
+Cargo and Python 3. The locked blake3 1.8.2 crate supplies the upstream
+Rust and C implementations. The C build includes upstream x86-64 assembly
+or ARM64 NEON on the corresponding CI hosts. Rust uses its normal release
+build. Linux x86-64 uses x86-64-v3 for the compiled benchmark and Rust.
+
+All six paths check the unkeyed 32-byte answers from
+[the published vector fixture](tests/crypto/blake3.xlls) before timing.
+The benchmark uses 23 lengths from 0 to 102,400 bytes at offsets 0 and 1
+from a 64-byte boundary. Direct uses one-shot XLLC and Rust and a single
+C update. Streaming splits at 1,024 bytes when possible, at 64 bytes
+for shorter messages or halfway below 64 bytes. All three implementations
+receive an empty update between spans and write the full result.
+
+After warmup, 24 paired rounds rotate all paths in both directions. See
+`build/bench/blake3/summary.md` for median ns/hash, paired ratios and
+object sizes. Bold competitor ratios mark misses of the strict below-1×
+target before rounding. Each `rounds.txt` row records size, offset, round,
+calls and total nanoseconds in latency column order.
+
 ### SHA-256 and SHA-512 comparisons
 
 Run `make bench-sha256` or `make bench-sha512` with

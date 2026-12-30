@@ -1,0 +1,23 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/hashing/blake3.xlls" { %Blake3, @blake3 }
+&import "../../lib/hashing/digest.xlls" { @digest.parts }
+&import "../../lib/slice.xlls" { %Bytes, @slice.from }
+&import <llvm:memory> { @llvm.memcpy.p0.p0.i64 }
+
+define void @xllc_direct(ptr(&const i8) %input, i64 %n, i64 %cut, &ref [32 x i8] ~out) {
+	@blake3(@slice.from<&const i8>(%input, %n), ~out)
+	&ret
+}
+
+; An empty update follows the first span, even at a full chunk boundary.
+define void @xllc_stream(ptr(&const i8) %input, i64 %n, i64 %cut, &ref [32 x i8] ~out) {
+	~state: %Blake3
+	~parts: [3 x %Bytes] = zeroinitializer
+	~parts[0] = @slice.from<&const i8>(%input, %cut)
+	~parts[2] = @slice.from<&const i8>(&addr(%input[%cut]), &(sub i64 %n, %cut))
+	%digest = @digest.parts(~state, @slice.from<&const %Bytes>(&addr(~parts[0]), 3))
+	@llvm.memcpy.p0.p0.i64(&addr(~out[0]), %digest/data, 32, false)
+	&ret
+}
