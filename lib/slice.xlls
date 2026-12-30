@@ -37,3 +37,50 @@ define<T: &const> &borrowed(%view/data[]) ?%Slice(T) @slice.sub(%Slice(T) %view,
 	&if icmp eq i64 %start, 0 { &ret @slice.from(%view/data, %count) }
 	&ret @slice.from(&addr(%view/data[%start]), %count)
 }
+
+; Compare live byte ranges in one flat address space without reading their data.
+define i1 @slice.overlaps(%Bytes %left, %Bytes %right) {
+	&if icmp eq i64 %left/len, 0 { &ret false }
+	&if icmp eq i64 %right/len, 0 { &ret false }
+	; Measure from the earlier start so neither one-past address has to fit.
+	%a = ptrtoint ptr %left/data to i64
+	%b = ptrtoint ptr %right/data to i64
+	&if icmp ult i64 %a, %b {
+		&ret icmp ult i64 &(sub i64 %b, %a), %left/len
+	}
+	&ret icmp ult i64 &(sub i64 %a, %b), %right/len
+}
+
+&test "empty byte ranges never overlap, even inside another range" {
+	~empty: %Bytes = zeroinitializer
+	~data: [4 x i8] = zeroinitializer
+	%whole = @slice.from(&addr(~data[0]), 4)
+	%inside = @slice.from(&addr(~data[1]), 0)
+	&try !@slice.overlaps(~empty, ~empty)
+	&try !@slice.overlaps(~empty, %whole)
+	&try !@slice.overlaps(%whole, ~empty)
+	&try !@slice.overlaps(%inside, %whole)
+	&try !@slice.overlaps(%whole, %inside)
+}
+
+&test "a shared byte overlaps but adjacency and a gap do not" {
+	~data: [8 x i8] = zeroinitializer
+	%left = @slice.from(&addr(~data[0]), 4)
+	%partial = @slice.from<&const i8>(&addr(~data[3]), 3)
+	%adjacent = @slice.from(&addr(~data[4]), 2)
+	%apart = @slice.from(&addr(~data[5]), 3)
+	&try @slice.overlaps(%left, %partial)
+	&try @slice.overlaps(%partial, %left)
+	&try !@slice.overlaps(%left, %adjacent)
+	&try !@slice.overlaps(%adjacent, %left)
+	&try !@slice.overlaps(%left, %apart)
+	&try !@slice.overlaps(%apart, %left)
+}
+
+&test "identical and contained byte ranges overlap" {
+	~whole: %Bytes = &s"abcd"
+	%inside = &try @slice.sub(~whole, 1, 2)
+	&try @slice.overlaps(~whole, ~whole)
+	&try @slice.overlaps(~whole, %inside)
+	&try @slice.overlaps(%inside, ~whole)
+}
