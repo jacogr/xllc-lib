@@ -38,7 +38,8 @@ optimization levels.
 
 `make bench-ed25519` runs the default path at `-O3` with x86-64-v3 and
 generic tuning on Linux x86-64. It compares ed25519-zebra 4.1.0 (Cargo
-release defaults) and host OpenSSL in one process. All three prepare the
+release with the [benchmark target settings](../../README.md#benchmarks))
+and host OpenSSL in one process. All three prepare the
 public key on each call. Every engine must accept 64 generated signatures
 per size and reject the corresponding extended messages before timing.
 These ordinary valid inputs measure speed only. The libraries can differ

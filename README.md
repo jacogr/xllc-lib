@@ -1069,13 +1069,19 @@ and the OpenSSL 3 and libsodium development files (Homebrew openssl@3,
 libsodium and pkgconf on Darwin). CI runs the same target
 in independent `Bench` jobs. See [Ed25519 comparisons](lib/crypto/README.md#benchmarks).
 
+On Linux ARM64 the benchmark drivers check the common CPU features in
+`/proc/cpuinfo` before using `-march=armv8.2-a+sha3 -mtune=generic` for
+XLLC and C and `+crc,+lse,+rdm,+dpb,+sha3` for Rust. Hosts missing those
+capabilities use the portable build. Darwin keeps compiler defaults.
+Installed libraries retain their own dispatch. This affects benchmarks only.
+
 ### BLAKE2b-256 comparisons
 
 Run `make bench-blake2b LLVM_BINDINGS_DIR=path/to/bindings/llvm` for this
 benchmark alone. The local Git history must include `3069481`. The harness
 builds its one-shot implementation and the working tree with the same
 compiler, then loads both into one process. Linux x86-64 uses x86-64-v3
-for XLLC and Rust. ARM64 uses compiler defaults.
+for XLLC and Rust.
 
 The benchmark uses Ragnaröx’s 19 message prefixes from 0 to 65,536 bytes,
 at offsets 0 and 1 from a 64-byte boundary. Before timing, the direct,
@@ -1158,7 +1164,7 @@ Ed25519 split for inputs of at least 64 bytes. All paths write a separate
 result. Generic XLLC streaming includes copying the borrowed digest.
 OpenSSL fetches the algorithm once and creates a fresh context per hash.
 Linux x86-64 uses x86-64-v3 for the compiled benchmark and RustCrypto.
-ARM64 uses compiler defaults. OpenSSL uses its installed dispatch.
+OpenSSL uses its installed dispatch.
 
 After warmup, paired rounds rotate all paths in both directions. Each
 path occupies each timing position four times. See `summary.md` under

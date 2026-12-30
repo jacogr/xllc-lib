@@ -24,6 +24,7 @@ if [[ $(uname -m) == x86_64 ]]; then
 	extra+=(-march=x86-64-v3 -mtune=generic)
 	RUSTFLAGS="-C target-cpu=x86-64-v3"
 fi
+source bench/linux-arm64.sh
 cargo build --manifest-path "$src/Cargo.toml" --target-dir "$out" --release --locked
 "$XLLC" build --no-config "$src/bridge.xlls" -I "llvm=$LLVM_BINDINGS_DIR" -O3 "${opts[@]}" -o "$out/bridge.o"
 "$XLLC" build --no-config lib/hashing/fnv1a.xlls -I "llvm=$LLVM_BINDINGS_DIR" -O3 "${opts[@]}" -o "$out/fnv1a64.o"

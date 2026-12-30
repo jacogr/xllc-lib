@@ -24,6 +24,7 @@ else
 	fi
 fi
 
+source bench/linux-arm64.sh
 build_bridge() {
 	"$XLLC" build --no-config "$src/$1.xlls" -I "lib=$2" -I "llvm=$LLVM_BINDINGS_DIR" -O3 "${opts[@]}" -o "$out/$3.o"
 	clang "${link[@]}" "$out/$3.o" -o "$out/$3.so"
