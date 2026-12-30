@@ -5,8 +5,14 @@
 ; FIPS 180-4, August 2015, sections 4.1.3, 4.2.3, 5 and 6.4.
 &import <llvm:bit> { @llvm.fshr.i64 }
 &import <llvm:memory> { @llvm.memcpy.p0.p0.i64 }
-&import "../slice.xlls" { %Bytes }
+&import "../slice.xlls" { %Bytes, @slice.from }
 &import "../endian.xlls" { @load.be64, @store.be64 }
+&import "digest.xlls" { %Digest }
+
+; Treat fields as internal. Initialize before use and again after finishing.
+; The low seven bits of the byte count give the pending prefix length.
+%Sha512 = &struct { h: [8 x i64], block: [128 x i8], bytes: i128 }
+&impl %Digest for %Sha512 { init = @sha512.init, update = @sha512.update, finish = @sha512.finish }
 
 ; Fractional cube roots of the first eighty primes, scaled by 2^64.
 @sha512.k = private constant [80 x i64] [
@@ -171,26 +177,39 @@ define private void @sha512.compress(&ref [8 x i64] ~h, ptr(&const i8) %block) {
 	ret void
 }
 
-; Consume complete blocks and retain only the last partial block across spans.
-define private void @sha512.feed(&ref [8 x i64] ~h, &ref [128 x i8] ~block, &ref i64 ~used, %Bytes %part) {
+; Reset the byte count and install the eight initial words.
+define void @sha512.init(&ref(invalidate) %Sha512 ~state) {
+	~state = zeroinitializer
+	~state/h = [
+		i64 u0x6A09E667F3BCC908, i64 u0xBB67AE8584CAA73B, i64 u0x3C6EF372FE94F82B, i64 u0xA54FF53A5F1D36F1,
+		i64 u0x510E527FADE682D1, i64 u0x9B05688C2B3E6C1F, i64 u0x1F83D9ABFB41BD6B, i64 u0x5BE0CD19137E2179
+	]
+	&ret
+}
+
+; Borrow the input for this call only. Keep the total below 2^128 bits.
+; Input bytes must not overlap the mutable state.
+define void @sha512.update(&ref(invalidate) %Sha512 ~state, %Bytes %part) {
+	~used: i64 = and i64 &(trunc i128 ~state/bytes to i64), 127
+	~state/bytes = add i128 ~state/bytes, &(zext i64 %part/len to i128)
 	~i: i64 = 0
 	; A span can fill a pending block and also supply further complete blocks.
 	&while icmp ult i64 ~i, %part/len {
 		; Read complete aligned or unaligned blocks directly from this span.
 		&if and i1 &(icmp eq i64 ~used, 0), &(icmp uge i64 &(sub i64 %part/len, ~i), 128) {
-			call void @sha512.compress(ptr &addr(~h[0]), ptr &addr(%part/data[~i]))
+			call void @sha512.compress(ptr &addr(~state/h[0]), ptr &addr(%part/data[~i]))
 			~i = add i64 ~i, 128
 		; Copy only the bytes available in this span and the private block.
 		} &else {
 			%room = sub i64 128, ~used
 			%remaining = sub i64 %part/len, ~i
 			%n = select i1 &(icmp ult i64 %remaining, %room), i64 %remaining, i64 %room
-			@llvm.memcpy.p0.p0.i64(&addr(~block[~used]), &addr(%part/data[~i]), %n, false)
+			@llvm.memcpy.p0.p0.i64(&addr(~state/block[~used]), &addr(%part/data[~i]), %n, false)
 			~used = add i64 ~used, %n
 			~i = add i64 ~i, %n
 			; Compress only complete message blocks before final padding.
 			&if icmp eq i64 ~used, 128 {
-				call void @sha512.compress(ptr &addr(~h[0]), ptr &addr(~block[0]))
+				call void @sha512.compress(ptr &addr(~state/h[0]), ptr &addr(~state/block[0]))
 				~used = 0
 			}
 		}
@@ -198,51 +217,69 @@ define private void @sha512.feed(&ref [8 x i64] ~h, &ref [128 x i8] ~block, &ref
 	ret void
 }
 
-; Hash the concatenation without allocating a contiguous message.
-define void @sha512.parts(%Bytes %first, %Bytes %second, %Bytes %message, &ref [64 x i8] ~out) {
-	~h: [8 x i64] = [
-		i64 u0x6A09E667F3BCC908, i64 u0xBB67AE8584CAA73B, i64 u0x3C6EF372FE94F82B, i64 u0xA54FF53A5F1D36F1,
-		i64 u0x510E527FADE682D1, i64 u0x9B05688C2B3E6C1F, i64 u0x1F83D9ABFB41BD6B, i64 u0x5BE0CD19137E2179
-	]
-	~block: [128 x i8] = zeroinitializer
-	~used: i64 = 0
-	@sha512.feed(~h, ~block, ~used, %first)
-	@sha512.feed(~h, ~block, ~used, %second)
-	@sha512.feed(~h, ~block, ~used, %message)
-	~block[~used] = u0x80
+; Complete the last block or two with the full message length.
+define private void @sha512.pad(&ref %Sha512 ~state) {
+	~used: i64 = and i64 &(trunc i128 ~state/bytes to i64), 127
+	~state/block[~used] = u0x80
 	~used = add i64 ~used, 1
 	; A suffix of 112 or more message bytes requires two final blocks.
 	&if icmp ugt i64 ~used, 112 {
 		; Zero the rest of the block, including stale data from preceding spans.
 		&while icmp ult i64 ~used, 128 {
-			~block[~used] = 0
+			~state/block[~used] = 0
 			~used = add i64 ~used, 1
 		}
-		call void @sha512.compress(ptr &addr(~h[0]), ptr &addr(~block[0]))
+		call void @sha512.compress(ptr &addr(~state/h[0]), ptr &addr(~state/block[0]))
 		~used = 0
 	}
 	; Reserve the last sixteen bytes for the total length in bits.
 	&while icmp ult i64 ~used, 112 {
-		~block[~used] = 0
+		~state/block[~used] = 0
 		~used = add i64 ~used, 1
 	}
-	%prefix = add i128 &(zext i64 %first/len to i128), &(zext i64 %second/len to i128)
-	%bits = shl i128 &(add i128 %prefix, &(zext i64 %message/len to i128)), 3
-	@store.be64(&addr(~block[112]), &(trunc i128 &(lshr i128 %bits, 64) to i64))
-	@store.be64(&addr(~block[120]), &(trunc i128 %bits to i64))
-	call void @sha512.compress(ptr &addr(~h[0]), ptr &addr(~block[0]))
+	%bits = shl i128 ~state/bytes, 3
+	@store.be64(&addr(~state/block[112]), &(trunc i128 &(lshr i128 %bits, 64) to i64))
+	@store.be64(&addr(~state/block[120]), &(trunc i128 %bits to i64))
+	call void @sha512.compress(ptr &addr(~state/h[0]), ptr &addr(~state/block[0]))
+	&ret
+}
+
+; Serialize the final words to a caller buffer or the reusable block.
+define private void @sha512.write(&const [8 x i64] ~h, ptr(i8) %out) {
 	~i: i64 = 0
 	; Output all eight words in big-endian order.
 	&while icmp ult i64 ~i, 8 {
-		@store.be64(&addr(~out[&(mul i64 ~i, 8)]), ~h[~i])
+		@store.be64(&addr(%out[&(mul i64 ~i, 8)]), ~h[~i])
 		~i = add i64 ~i, 1
 	}
 	ret void
 }
 
-; A single input uses the same padding and length encoding.
+; Reuse the block for the borrowed result. Copy before the next mutation.
+define &borrowed(~state) %Bytes @sha512.finish(&ref(invalidate) %Sha512 ~state) {
+	@sha512.pad(~state)
+	@sha512.write(~state/h, &addr(~state/block[0]))
+	&ret @slice.from<&const i8>(&addr(~state/block[0]), 64)
+}
+
+; Preserve the three-part API used by Ed25519 without joining the spans.
+define void @sha512.parts(%Bytes %first, %Bytes %second, %Bytes %message, &ref [64 x i8] ~out) {
+	~state: %Sha512
+	@sha512.init(~state)
+	@sha512.update(~state, %first)
+	@sha512.update(~state, %second)
+	@sha512.update(~state, %message)
+	@sha512.pad(~state)
+	@sha512.write(~state/h, &addr(~out[0]))
+	&ret
+}
+
+; Write directly to the caller's output on the one-shot path.
 define void @sha512(%Bytes %input, &ref [64 x i8] ~out) {
-	~empty: %Bytes = zeroinitializer
-	@sha512.parts(~empty, ~empty, %input, ~out)
-	ret void
+	~state: %Sha512
+	@sha512.init(~state)
+	@sha512.update(~state, %input)
+	@sha512.pad(~state)
+	@sha512.write(~state/h, &addr(~out[0]))
+	&ret
 }

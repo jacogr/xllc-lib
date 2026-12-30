@@ -877,6 +877,65 @@ and [known answers](https://github.com/jacogr/ragnarox/blob/e245c744c489f2f12a2f
 come from Ragnaröx under MIT OR Apache-2.0. The original target guards
 select four parallel mixes on x86-64 and scalar rounds elsewhere.
 
+## Streaming digests
+
+Use `lib/hashing/digest.xlls` for one generic operation over borrowed
+byte spans. Register the library and LLVM roots as above. Pick a state
+according to the required result.
+
+| Import under `lib:hashing/` | State | Result | Direct API |
+| --- | --- | --- | --- |
+| `sha512` | `%Sha512` | 64 bytes | `@sha512`, `@sha512.parts` |
+| `blake2b` | `%Blake2b256` | 32 bytes | `@blake2b.256` |
+| `fnv1a_digest` | `%Fnv1a64` | 8 little-endian bytes | `@fnv1a64` in `fnv1a` |
+
+FNV-1a is a non-cryptographic hash. Its direct integer function still
+needs no bindings. Use `@load.le64` to read the same integer from the
+streaming result. Collection keys continue to use `%Key`.
+
+```llvm
+&import <lib:slice> { %Bytes, @slice.from }
+&import <lib:hashing/digest> { @digest.parts }
+&import <lib:hashing/blake2b> { %Blake2b256 }
+
+define i8 @first_byte(%Bytes %prefix, %Bytes %message) {
+    ~parts: [2 x %Bytes] = zeroinitializer
+    ~parts[0] = %prefix
+    ~parts[1] = %message
+    ~state: %Blake2b256
+    %hash = @digest.parts(~state, @slice.from<&const %Bytes>(&addr(~parts[0]), 2))
+    &ret %hash/data[0]
+}
+```
+
+`@digest.parts` initializes the state, updates it once per span in order
+and finishes once. It hashes the concatenation without allocating a joined
+buffer. An empty list hashes the empty message. For incremental input,
+use the same three `%Digest` methods directly. Call `init`, then `update`
+zero or more times, then `finish` exactly once. After finishing, call
+`init` again before another update or finish. Each update borrows its
+input only for the call. Input bytes and span descriptors must be
+disjoint from the state.
+Empty updates add no bytes. BLAKE2b retains the last full block until
+another byte arrives or the digest is finished. Its total byte count must
+fit in `i64` interpreted as unsigned. SHA-512 requires fewer than 2^128 bits.
+
+The result of `finish` is a read-only view into the state. Copy the
+bytes before reusing or dropping the state. Every method invalidates
+older views, including an empty update. Treat state fields as private.
+A raw field write can bypass the lifetime checks. A forwarding wrapper
+must preserve both `&ref(invalidate)` on its state and `&borrowed(~state)`
+on a returned view. Omitting these annotations can hide a stale view.
+
+Inspect the [lifetime examples](tests/inspect/digest.xlls) without running
+them. Compare `@escape` with `@update_stale` and the valid `@fresh` control.
+
+```sh
+xllc inspect tests/inspect/digest.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @escape
+xllc inspect tests/inspect/digest.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @update_stale
+xllc inspect tests/inspect/digest.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @fresh
+```
+
 ## Run the fixtures
 
 Install a [published xllc nightly](https://github.com/jacogr/xllc/releases/tag/nightly)

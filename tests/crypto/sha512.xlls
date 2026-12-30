@@ -2,11 +2,13 @@
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 ; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
 
-&import "../../lib/hashing/sha512.xlls" { @sha512, @sha512.parts }
+&import "../../lib/hashing/sha512.xlls" {
+	%Sha512, @sha512.init, @sha512.update, @sha512.finish, @sha512, @sha512.parts
+}
 &import "../../lib/slice.xlls" { %Bytes, @slice.from, @slice.sub }
 &import "../../lib/str.xlls" { @str.equal }
 
-; Compare one contiguous input and the same bytes split at two boundaries.
+; Use the same independent answer for one-shot, three-part and streaming paths.
 define private i1 @answer(%Bytes %input, i64 %a, i64 %b, %Bytes %expected) {
 	~one: [64 x i8]
 	~parts: [64 x i8]
@@ -16,7 +18,42 @@ define private i1 @answer(%Bytes %input, i64 %a, i64 %b, %Bytes %expected) {
 	%second = &try(success) @slice.sub(%input, %a, &(sub i64 %b, %a))
 	%last = &try(success) @slice.sub(%input, %b, &(sub i64 %input/len, %b))
 	@sha512.parts(%first, %second, %last, ~parts)
-	&ret @str.equal(@slice.from<&const i8>(&addr(~parts[0]), 64), %expected)
+	&try @str.equal(@slice.from<&const i8>(&addr(~parts[0]), 64), %expected)
+
+	~state: %Sha512
+	@sha512.init(~state)
+	@sha512.update(~state, %first)
+	@sha512.update(~state, %second)
+	@sha512.update(~state, %last)
+	&try @str.equal(@sha512.finish(~state), %expected)
+
+	; Reinitialize the same state and straddle every possible split.
+	~split: i64 = 0
+	&while icmp ule i64 ~split, %input/len {
+		%left = &try(success) @slice.sub(%input, 0, ~split)
+		%right = &try(success) @slice.sub(%input, ~split, &(sub i64 %input/len, ~split))
+		@sha512.init(~state)
+		@sha512.update(~state, %left)
+		@sha512.update(~state, zeroinitializer)
+		@sha512.update(~state, %right)
+		&try @str.equal(@sha512.finish(~state), %expected)
+		~split = add i64 ~split, 1
+	}
+	; Reuse a single byte to ensure the state retains no input addresses.
+	; For the empty vector, finish immediately after init.
+	~scratch: i8 = 0
+	%byte = @slice.from<&const i8>(&addr(~scratch), 1)
+	@sha512.init(~state)
+	~i: i64 = 0
+	&while icmp ult i64 ~i, %input/len {
+		~scratch = %input/data[~i]
+		@sha512.update(~state, %byte)
+		~i = add i64 ~i, 1
+	}
+	~scratch = 255
+	%result = @sha512.finish(~state)
+	&try icmp eq i64 %result/len, 64
+	&ret @str.equal(%result, %expected)
 }
 
 &test "SHA-512 empty and abc known answers" {
