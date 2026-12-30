@@ -1,0 +1,49 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; Split each coordinate group only at the widening kernels.
+define private %Ed25519.Pair @ed25519.half(&const %Ed25519.Quad ~q, i1 %high) alwaysinline {
+	~out: %Ed25519.Pair
+	~i: i64 = 0
+	; The two masks select XY and ZT, respectively.
+	&while icmp ult i64 ~i, 10 {
+		%v = ~q[~i]
+		%lo = shufflevector <4 x i32> %v, <4 x i32> poison, <2 x i32> <i32 0, i32 1>
+		%hi = shufflevector <4 x i32> %v, <4 x i32> poison, <2 x i32> <i32 2, i32 3>
+		~out[~i] = select i1 %high, <2 x i32> %hi, <2 x i32> %lo
+		~i = add i64 ~i, 1
+	}
+	&ret ~out
+}
+
+; Restore the original coordinate order before the next point operation.
+define private %Ed25519.Quad @ed25519.join(&const %Ed25519.Pair ~lo, &const %Ed25519.Pair ~hi) alwaysinline {
+	~out: %Ed25519.Quad
+	~i: i64 = 0
+	; All ten reduced digits now fit in 32 bits.
+	&while icmp ult i64 ~i, 10 {
+		~out[~i] = shufflevector <2 x i32> ~lo[~i], <2 x i32> ~hi[~i], <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+		~i = add i64 ~i, 1
+	}
+	&ret ~out
+}
+
+; Separate calls keep independent widening accumulators out of one live set.
+define %Ed25519.Quad @ed25519.mul4(&const %Ed25519.Quad ~a, &const %Ed25519.Quad ~b) alwaysinline {
+	~al = @ed25519.half(~a, false)
+	~bl = @ed25519.half(~b, false)
+	~lo = @ed25519.mul2(~al, ~bl)
+	~ah = @ed25519.half(~a, true)
+	~bh = @ed25519.half(~b, true)
+	~hi = @ed25519.mul2(~ah, ~bh)
+	&ret @ed25519.join(~lo, ~hi)
+}
+
+; Keep the specialized square rather than routing through multiplication.
+define %Ed25519.Quad @ed25519.square4(&const %Ed25519.Quad ~a) alwaysinline {
+	~al = @ed25519.half(~a, false)
+	~lo = @ed25519.square2(~al)
+	~ah = @ed25519.half(~a, true)
+	~hi = @ed25519.square2(~ah)
+	&ret @ed25519.join(~lo, ~hi)
+}

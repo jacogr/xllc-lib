@@ -126,3 +126,8 @@ jobs:
         run: |
           make bench LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
           cat build/bench/*/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare isolated ARM64 verifier kernels for issue 91
+        if: matrix.platform == 'linux-arm64' || matrix.platform == 'darwin-arm64'
+        env:
+          LLVM_BINDINGS_DIR: ${{ github.workspace }}/build/xllc-bindings/bindings/llvm
+        run: bash bench/ed25519/arm64/run.sh
