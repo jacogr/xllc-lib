@@ -72,8 +72,14 @@ test-llvm: version
 	@test -n "$(LLVM_BINDINGS_DIR)" && test -d "$(LLVM_BINDINGS_DIR)" || { echo "Set LLVM_BINDINGS_DIR to the LLVM bindings directory" >&2; exit 1; }
 	"$(XLLC)" test lib/reader.xlls -I "llvm=$(LLVM_BINDINGS_DIR)"
 	"$(XLLC)" test lib/writer.xlls -I "llvm=$(LLVM_BINDINGS_DIR)"
-	"$(XLLC)" test tests/crypto -I "llvm=$(LLVM_BINDINGS_DIR)"
+	"$(XLLC)" test tests/crypto -Dxllc_ed25519_scalar -I "llvm=$(LLVM_BINDINGS_DIR)"
 	"$(XLLC)" test tests/crypto -Dxllc_ed25519_vector -O3 -I "llvm=$(LLVM_BINDINGS_DIR)"
 	@mkdir -p build/llvm
 	$(call run_tests,tests/llvm,build/llvm,-I "llvm=$(LLVM_BINDINGS_DIR)")
 	$(call run_denied,tests/llvm,build/llvm,-I "llvm=$(LLVM_BINDINGS_DIR)")
+
+.PHONY: bench bench-ed25519
+bench: bench-ed25519
+
+bench-ed25519: version
+	XLLC="$(XLLC)" LLVM_BINDINGS_DIR="$(LLVM_BINDINGS_DIR)" bash bench/ed25519/measure.sh

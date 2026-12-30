@@ -75,7 +75,7 @@ define private %Ed25519.Quad @ed25519.carry4(&const %Ed25519.Wide ~input) {
 }
 
 ; Fold terms above degree nine by 19. Odd times odd contributes one extra bit.
-define %Ed25519.Quad @ed25519.mul4(&const %Ed25519.Quad ~a, &const %Ed25519.Quad ~b) {
+define %Ed25519.Quad @ed25519.mul4(&const %Ed25519.Quad ~a, &const %Ed25519.Quad ~b) alwaysinline {
 	~z: %Ed25519.Wide
 	%d1 = add <4 x i32> ~a[1], ~a[1]
 	%d3 = add <4 x i32> ~a[3], ~a[3]
@@ -205,7 +205,7 @@ define %Ed25519.Quad @ed25519.mul4(&const %Ed25519.Quad ~a, &const %Ed25519.Quad
 }
 
 ; Square once per unordered pair, doubling the cross terms.
-define %Ed25519.Quad @ed25519.square4(&const %Ed25519.Quad ~a) {
+define %Ed25519.Quad @ed25519.square4(&const %Ed25519.Quad ~a) alwaysinline {
 	~z: %Ed25519.Wide
 	%d1 = add <4 x i32> ~a[1], ~a[1]
 	%d3 = add <4 x i32> ~a[3], ~a[3]
@@ -440,7 +440,7 @@ define private %Ed25519.Quad @ed25519.weak4(&const %Ed25519.Quad ~a) {
 }
 
 ; Double an extended point with one four-way square and one four-way product.
-define %Ed25519.Quad @ed25519.double4(&const %Ed25519.Quad ~p) {
+define %Ed25519.Quad @ed25519.double4(&const %Ed25519.Quad ~p) alwaysinline {
 	~a: %Ed25519.Quad
 	~i: i64 = 0
 	; Replace T with X+Y for the fourth square.
@@ -490,7 +490,7 @@ define private <4 x i32> @ed25519.diffsum4(<4 x i32> %v, i64 %i) {
 }
 
 ; Add the signed cached tuple (Y-X, Y+X, 2Z, 2dT).
-define %Ed25519.Quad @ed25519.mixed4(&const %Ed25519.Quad ~p, &const %Ed25519.Quad ~cached) {
+define %Ed25519.Quad @ed25519.mixed4(&const %Ed25519.Quad ~p, &const %Ed25519.Quad ~cached) alwaysinline {
 	~a: %Ed25519.Quad
 	~i: i64 = 0
 	; Use sums and differences for X,Y only and retain Z,T.

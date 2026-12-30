@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
 [package]
-name = "ragnarox-ed25519-oracle"
+name = "xllc-bench-zebra"
 version = "0.1.0"
 edition = "2021"
 publish = false

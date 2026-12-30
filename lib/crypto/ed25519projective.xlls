@@ -1,0 +1,116 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+; Public variable-time double-scalar multiplication adapted from curve25519-dalek 4.1.3.
+; Copyright (c) 2016-2021 isis lovecruft
+; Copyright (c) 2016-2019 Henry de Valence
+; Portions Copyright 2017 Brian Smith
+; See LICENSE-dalek and README.md for sources, bounds and BSD-3-Clause notices.
+&import "ed25519field.xlls" { %Ed25519.Field, @ed25519.fe.add, @ed25519.fe.sub, @ed25519.fe.mul, @ed25519.fe.square }
+&import "ed25519point.xlls" { %Ed25519.Point }
+&import "ed25519base.xlls" { @ed25519.base.coordinate }
+&include "ed25519digits.xlls"
+
+%Ed25519.Completed = &struct { x: %Ed25519.Field, y: %Ed25519.Field, z: %Ed25519.Field, t: %Ed25519.Field }
+%Ed25519.Projective = &struct { x: %Ed25519.Field, y: %Ed25519.Field, z: %Ed25519.Field }
+
+; Completed coordinates represent (X/Z, Y/T). Carry only three products between bits.
+define private %Ed25519.Projective @ed25519.window.project(&const %Ed25519.Completed ~p) {
+	~q: %Ed25519.Projective
+	~q/x = @ed25519.fe.mul(~p/x, ~p/t)
+	~q/y = @ed25519.fe.mul(~p/y, ~p/z)
+	~q/z = @ed25519.fe.mul(~p/z, ~p/t)
+	&ret ~q
+}
+
+; Mixed addition and the final result also require the extended T coordinate.
+define private %Ed25519.Point @ed25519.extend(&const %Ed25519.Completed ~p) {
+	~v: %Ed25519.Projective = @ed25519.window.project(~p)
+	~q: %Ed25519.Point
+	~q/x = ~v/x
+	~q/y = ~v/y
+	~q/z = ~v/z
+	~q/t = @ed25519.fe.mul(~p/x, ~p/y)
+	&ret ~q
+}
+
+; Projective doubling uses four field squares.
+define private %Ed25519.Completed @ed25519.double(&const %Ed25519.Projective ~p) {
+	~xx: %Ed25519.Field = @ed25519.fe.square(~p/x)
+	~yy: %Ed25519.Field = @ed25519.fe.square(~p/y)
+	~zz: %Ed25519.Field = @ed25519.fe.square(~p/z)
+	~zz = @ed25519.fe.add(~zz, ~zz)
+	~sum: %Ed25519.Field = @ed25519.fe.add(~p/x, ~p/y)
+	~sum = @ed25519.fe.square(~sum)
+	~r: %Ed25519.Completed
+	~r/y = @ed25519.fe.add(~yy, ~xx)
+	~r/z = @ed25519.fe.sub(~yy, ~xx)
+	~r/x = @ed25519.fe.sub(~sum, ~r/y)
+	~r/t = @ed25519.fe.sub(~zz, ~r/z)
+	&ret ~r
+}
+
+; Negating a Niels point exchanges its first two coordinates and negates 2dT.
+define private %Ed25519.Completed @ed25519.mixed(&const %Ed25519.Point ~p, &const %Ed25519.Niels ~q, i1 %negative, i1 %affine) {
+	~pp: %Ed25519.Field = @ed25519.fe.add(~p/y, ~p/x)
+	~mm: %Ed25519.Field = @ed25519.fe.sub(~p/y, ~p/x)
+	~tt: %Ed25519.Field = @ed25519.fe.mul(~p/t, ~q/t2d)
+	~zz: %Ed25519.Field = ~p/z
+	; The fixed table has Z = 1.
+	&if !%affine { ~zz = @ed25519.fe.mul(~p/z, ~q/z) }
+	~zz = @ed25519.fe.add(~zz, ~zz)
+	~r: %Ed25519.Completed
+	; The sign is a public digit of the signature or challenge.
+	&if %negative {
+		~pp = @ed25519.fe.mul(~pp, ~q/minus)
+		~mm = @ed25519.fe.mul(~mm, ~q/plus)
+		~r/z = @ed25519.fe.sub(~zz, ~tt)
+		~r/t = @ed25519.fe.add(~zz, ~tt)
+	; Positive digits keep the Niels coordinate order and add the 2dT term.
+	} &else {
+		~pp = @ed25519.fe.mul(~pp, ~q/plus)
+		~mm = @ed25519.fe.mul(~mm, ~q/minus)
+		~r/z = @ed25519.fe.add(~zz, ~tt)
+		~r/t = @ed25519.fe.sub(~zz, ~tt)
+	}
+	~r/x = @ed25519.fe.sub(~pp, ~mm)
+	~r/y = @ed25519.fe.add(~pp, ~mm)
+	&ret ~r
+}
+
+; Consume the same prepared digits and table as the other backend.
+define internal %Ed25519.Point @ed25519.accumulate(&const %Ed25519.Digits ~sd, &const %Ed25519.Digits ~hd,
+		&const [8 x %Ed25519.Niels] ~table, i64 ~i) alwaysinline {
+	~p: %Ed25519.Projective = zeroinitializer
+	~p/y[0] = 1
+	~p/z[0] = 1
+	~r: %Ed25519.Completed
+	; Share one doubling per position between the two digit streams.
+	&while true {
+		~r = @ed25519.double(~p)
+		%hbit = ~hd[~i]
+		; Variable-base digits index the eight projective entries.
+		&if icmp ne i8 %hbit, 0 {
+			~v: %Ed25519.Point = @ed25519.extend(~r)
+			%j = @ed25519.odd.index(%hbit)
+			~r = @ed25519.mixed(~v, ~table[%j], &(icmp slt i8 %hbit, 0), false)
+		}
+		%sbit = ~sd[~i]
+		; Base digits index the 64 affine entries, three fields each.
+		&if icmp ne i8 %sbit, 0 {
+			~u: %Ed25519.Point = @ed25519.extend(~r)
+			%k = mul i64 &(@ed25519.odd.index(%sbit)), 3
+			~b: %Ed25519.Niels = zeroinitializer
+			~b/plus = @ed25519.base.coordinate(%k)
+			~b/minus = @ed25519.base.coordinate(&(add i64 %k, 1))
+			~b/t2d = @ed25519.base.coordinate(&(add i64 %k, 2))
+			~r = @ed25519.mixed(~u, ~b, &(icmp slt i8 %sbit, 0), true)
+		}
+		; The last result goes directly to extended coordinates.
+		&if icmp eq i64 ~i, 0 { &break }
+		~p = @ed25519.window.project(~r)
+		~i = sub i64 ~i, 1
+	}
+	&ret @ed25519.extend(~r)
+}

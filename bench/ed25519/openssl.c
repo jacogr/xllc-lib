@@ -16,13 +16,3 @@ int openssl_verify(const unsigned char key[32], const unsigned char sig[64],
 	EVP_PKEY_free(pub);
 	return result;
 }
-
-// Report the library actually linked into the runner.
-const char *openssl_version(void) {
-	return OpenSSL_version(OPENSSL_VERSION);
-}
-
-// Distinguish the system library build from the local shim compiler flags.
-const char *openssl_flags(void) {
-	return OpenSSL_version(OPENSSL_CFLAGS);
-}
