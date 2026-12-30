@@ -1,0 +1,146 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+&import <llvm:bit> { @llvm.fshr.i32 }
+&import "../endian.xlls" { @load.be32 }
+&include "sha256constants.xlls"
+
+; Rotate a 32-bit word to the right by a fixed round distance.
+define private i32 @sha256.rotate(i32 %x, i32 %count) {
+	&ret @llvm.fshr.i32(%x, %x, %count)
+}
+
+; FIPS 180-4 section 6.2.2. Rotate the argument order instead of copying six words.
+define private void @sha256.round(&ref i32 ~a, &ref i32 ~b, &ref i32 ~c, &ref i32 ~d,
+		&ref i32 ~e, &ref i32 ~f, &ref i32 ~g, &ref i32 ~last, i32 %kw) alwaysinline {
+	%sum1 = xor i32 &(xor i32 &(@sha256.rotate(~e, 6)), &(@sha256.rotate(~e, 11))), &(@sha256.rotate(~e, 25))
+	%ch = xor i32 &(and i32 ~e, ~f), &(and i32 &(xor i32 ~e, -1), ~g)
+	%round = add i32 ~last, %kw
+	%t1 = add i32 %round, &(add i32 %sum1, %ch)
+	%sum0 = xor i32 &(xor i32 &(@sha256.rotate(~a, 2)), &(@sha256.rotate(~a, 13))), &(@sha256.rotate(~a, 22))
+	%maj = xor i32 &(and i32 ~a, ~b), &(and i32 &(xor i32 ~a, ~b), ~c)
+	%t2 = add i32 %sum0, %maj
+	~d = add i32 ~d, %t1
+	~last = add i32 %t1, %t2
+	ret void
+}
+
+; Consume W[t-16], W[t-15], W[t-7] and W[t-2] before replacing the oldest word.
+define private i32 @sha256.expand(i32 %v, i32 %x, i32 %u, i32 %y) alwaysinline {
+	%s0 = xor i32 &(xor i32 &(@sha256.rotate(%x, 7)), &(@sha256.rotate(%x, 18))), &(lshr i32 %x, 3)
+	%s1 = xor i32 &(xor i32 &(@sha256.rotate(%y, 17)), &(@sha256.rotate(%y, 19))), &(lshr i32 %y, 10)
+	&ret add i32 &(add i32 %v, %u), &(add i32 %s0, %s1)
+}
+
+; Expand one big-endian block and apply sixty-four rounds modulo 2^32.
+define internal void @sha256.compress(&ref [8 x i32] ~h, ptr(&const i8) %block) {
+	~w: [16 x i32]
+	~i: i64 = 0
+	; Decode the initial sixteen words without alignment requirements.
+	&while icmp ult i64 ~i, 16 {
+		~w[~i] = @load.be32(&addr(%block[&(mul i64 ~i, 4)]))
+		~i = add i64 ~i, 1
+	}
+	~a: i32 = ~h[0]
+	~b: i32 = ~h[1]
+	~c: i32 = ~h[2]
+	~d: i32 = ~h[3]
+	~e: i32 = ~h[4]
+	~f: i32 = ~h[5]
+	~g: i32 = ~h[6]
+	~last: i32 = ~h[7]
+	%k0: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 0
+	@sha256.round(~a, ~b, ~c, ~d, ~e, ~f, ~g, ~last, &(add i32 %k0[0], ~w[0]))
+	%k1: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 1
+	@sha256.round(~last, ~a, ~b, ~c, ~d, ~e, ~f, ~g, &(add i32 %k1[0], ~w[1]))
+	%k2: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 2
+	@sha256.round(~g, ~last, ~a, ~b, ~c, ~d, ~e, ~f, &(add i32 %k2[0], ~w[2]))
+	%k3: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 3
+	@sha256.round(~f, ~g, ~last, ~a, ~b, ~c, ~d, ~e, &(add i32 %k3[0], ~w[3]))
+	%k4: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 4
+	@sha256.round(~e, ~f, ~g, ~last, ~a, ~b, ~c, ~d, &(add i32 %k4[0], ~w[4]))
+	%k5: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 5
+	@sha256.round(~d, ~e, ~f, ~g, ~last, ~a, ~b, ~c, &(add i32 %k5[0], ~w[5]))
+	%k6: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 6
+	@sha256.round(~c, ~d, ~e, ~f, ~g, ~last, ~a, ~b, &(add i32 %k6[0], ~w[6]))
+	%k7: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 7
+	@sha256.round(~b, ~c, ~d, ~e, ~f, ~g, ~last, ~a, &(add i32 %k7[0], ~w[7]))
+	%k8: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 8
+	@sha256.round(~a, ~b, ~c, ~d, ~e, ~f, ~g, ~last, &(add i32 %k8[0], ~w[8]))
+	%k9: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 9
+	@sha256.round(~last, ~a, ~b, ~c, ~d, ~e, ~f, ~g, &(add i32 %k9[0], ~w[9]))
+	%k10: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 10
+	@sha256.round(~g, ~last, ~a, ~b, ~c, ~d, ~e, ~f, &(add i32 %k10[0], ~w[10]))
+	%k11: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 11
+	@sha256.round(~f, ~g, ~last, ~a, ~b, ~c, ~d, ~e, &(add i32 %k11[0], ~w[11]))
+	%k12: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 12
+	@sha256.round(~e, ~f, ~g, ~last, ~a, ~b, ~c, ~d, &(add i32 %k12[0], ~w[12]))
+	%k13: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 13
+	@sha256.round(~d, ~e, ~f, ~g, ~last, ~a, ~b, ~c, &(add i32 %k13[0], ~w[13]))
+	%k14: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 14
+	@sha256.round(~c, ~d, ~e, ~f, ~g, ~last, ~a, ~b, &(add i32 %k14[0], ~w[14]))
+	%k15: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 15
+	@sha256.round(~b, ~c, ~d, ~e, ~f, ~g, ~last, ~a, &(add i32 %k15[0], ~w[15]))
+	; Advance sixteen rounds at a time so both the state and schedule indices wrap.
+	&while icmp ult i64 ~i, 64 {
+		~w[0] = @sha256.expand(~w[0], ~w[1], ~w[9], ~w[14])
+		%k16: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 0)
+		@sha256.round(~a, ~b, ~c, ~d, ~e, ~f, ~g, ~last, &(add i32 %k16[0], ~w[0]))
+		~w[1] = @sha256.expand(~w[1], ~w[2], ~w[10], ~w[15])
+		%k17: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 1)
+		@sha256.round(~last, ~a, ~b, ~c, ~d, ~e, ~f, ~g, &(add i32 %k17[0], ~w[1]))
+		~w[2] = @sha256.expand(~w[2], ~w[3], ~w[11], ~w[0])
+		%k18: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 2)
+		@sha256.round(~g, ~last, ~a, ~b, ~c, ~d, ~e, ~f, &(add i32 %k18[0], ~w[2]))
+		~w[3] = @sha256.expand(~w[3], ~w[4], ~w[12], ~w[1])
+		%k19: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 3)
+		@sha256.round(~f, ~g, ~last, ~a, ~b, ~c, ~d, ~e, &(add i32 %k19[0], ~w[3]))
+		~w[4] = @sha256.expand(~w[4], ~w[5], ~w[13], ~w[2])
+		%k20: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 4)
+		@sha256.round(~e, ~f, ~g, ~last, ~a, ~b, ~c, ~d, &(add i32 %k20[0], ~w[4]))
+		~w[5] = @sha256.expand(~w[5], ~w[6], ~w[14], ~w[3])
+		%k21: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 5)
+		@sha256.round(~d, ~e, ~f, ~g, ~last, ~a, ~b, ~c, &(add i32 %k21[0], ~w[5]))
+		~w[6] = @sha256.expand(~w[6], ~w[7], ~w[15], ~w[4])
+		%k22: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 6)
+		@sha256.round(~c, ~d, ~e, ~f, ~g, ~last, ~a, ~b, &(add i32 %k22[0], ~w[6]))
+		~w[7] = @sha256.expand(~w[7], ~w[8], ~w[0], ~w[5])
+		%k23: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 7)
+		@sha256.round(~b, ~c, ~d, ~e, ~f, ~g, ~last, ~a, &(add i32 %k23[0], ~w[7]))
+		~w[8] = @sha256.expand(~w[8], ~w[9], ~w[1], ~w[6])
+		%k24: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 8)
+		@sha256.round(~a, ~b, ~c, ~d, ~e, ~f, ~g, ~last, &(add i32 %k24[0], ~w[8]))
+		~w[9] = @sha256.expand(~w[9], ~w[10], ~w[2], ~w[7])
+		%k25: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 9)
+		@sha256.round(~last, ~a, ~b, ~c, ~d, ~e, ~f, ~g, &(add i32 %k25[0], ~w[9]))
+		~w[10] = @sha256.expand(~w[10], ~w[11], ~w[3], ~w[8])
+		%k26: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 10)
+		@sha256.round(~g, ~last, ~a, ~b, ~c, ~d, ~e, ~f, &(add i32 %k26[0], ~w[10]))
+		~w[11] = @sha256.expand(~w[11], ~w[12], ~w[4], ~w[9])
+		%k27: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 11)
+		@sha256.round(~f, ~g, ~last, ~a, ~b, ~c, ~d, ~e, &(add i32 %k27[0], ~w[11]))
+		~w[12] = @sha256.expand(~w[12], ~w[13], ~w[5], ~w[10])
+		%k28: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 12)
+		@sha256.round(~e, ~f, ~g, ~last, ~a, ~b, ~c, ~d, &(add i32 %k28[0], ~w[12]))
+		~w[13] = @sha256.expand(~w[13], ~w[14], ~w[6], ~w[11])
+		%k29: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 13)
+		@sha256.round(~d, ~e, ~f, ~g, ~last, ~a, ~b, ~c, &(add i32 %k29[0], ~w[13]))
+		~w[14] = @sha256.expand(~w[14], ~w[15], ~w[7], ~w[12])
+		%k30: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 14)
+		@sha256.round(~c, ~d, ~e, ~f, ~g, ~last, ~a, ~b, &(add i32 %k30[0], ~w[14]))
+		~w[15] = @sha256.expand(~w[15], ~w[0], ~w[8], ~w[13])
+		%k31: ptr(&const i32) = getelementptr [64 x i32], ptr @sha256.k, i64 0, i64 &(add i64 ~i, 15)
+		@sha256.round(~b, ~c, ~d, ~e, ~f, ~g, ~last, ~a, &(add i32 %k31[0], ~w[15]))
+		~i = add i64 ~i, 16
+	}
+	~h[0] = add i32 ~h[0], ~a
+	~h[1] = add i32 ~h[1], ~b
+	~h[2] = add i32 ~h[2], ~c
+	~h[3] = add i32 ~h[3], ~d
+	~h[4] = add i32 ~h[4], ~e
+	~h[5] = add i32 ~h[5], ~f
+	~h[6] = add i32 ~h[6], ~g
+	~h[7] = add i32 ~h[7], ~last
+	ret void
+}
