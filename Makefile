@@ -102,8 +102,8 @@ test-crypto-variants: version
 		done; \
 	done
 
-.PHONY: bench bench-ed25519 bench-blake2b bench-blake3 bench-sha256 bench-sha512
-bench: bench-ed25519 bench-blake2b bench-blake3 bench-sha256 bench-sha512
+.PHONY: bench bench-ed25519 bench-blake2b bench-blake3 bench-fnv1a64 bench-sha256 bench-sha512
+bench: bench-ed25519 bench-blake2b bench-blake3 bench-fnv1a64 bench-sha256 bench-sha512
 
 bench-ed25519: version
 	XLLC="$(XLLC)" LLVM_BINDINGS_DIR="$(LLVM_BINDINGS_DIR)" bash bench/ed25519/measure.sh
@@ -113,6 +113,9 @@ bench-blake2b: version
 
 bench-blake3: version
 	XLLC="$(XLLC)" LLVM_BINDINGS_DIR="$(LLVM_BINDINGS_DIR)" bash bench/blake3/measure.sh
+
+bench-fnv1a64: version
+	XLLC="$(XLLC)" LLVM_BINDINGS_DIR="$(LLVM_BINDINGS_DIR)" bash bench/fnv1a64/measure.sh
 
 bench-sha256 bench-sha512: version
 	XLLC="$(XLLC)" LLVM_BINDINGS_DIR="$(LLVM_BINDINGS_DIR)" bash bench/sha2/measure.sh $(@:bench-sha%=%)
