@@ -1081,6 +1081,25 @@ object sizes. Bold competitor ratios mark misses of the strict below-1×
 target before rounding. Each `rounds.txt` row records size, offset, round,
 calls and total nanoseconds in latency column order.
 
+### FNV-1a-64 comparisons
+
+Run `make bench-fnv1a64 LLVM_BINDINGS_DIR=path/to/bindings/llvm` with
+Cargo and Python 3. Compare XLLC against Rust `fnv` 1.0.7 and a local
+scalar C implementation. All six paths write eight little-endian bytes.
+The direct XLLC path stores the integer from `@fnv1a64`. Streaming uses
+`@digest.parts` and copies the result. All streaming paths split at 64
+bytes or halfway for shorter inputs and include an empty update.
+
+Python checks the empty and `foobar` answers and supplies expected hashes
+for 28 prefixes through 65,536 bytes, including every byte value.
+All paths must match at offsets 0 and 1 from a 64-byte boundary before
+timing. After warmup, 24 paired rounds rotate all six paths in both
+directions. See `build/bench/fnv1a64/summary.md` for median ns/hash,
+median paired ratios, toolchains and object sizes. Bold competitor
+ratios mark misses of the strict below-1× target before rounding.
+Each `rounds.txt` row records size, offset, round, calls and total
+nanoseconds in latency column order.
+
 ### SHA-256 and SHA-512 comparisons
 
 Run `make bench-sha256` or `make bench-sha512` with

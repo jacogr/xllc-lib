@@ -1,0 +1,25 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/hashing/fnv1a.xlls" { @fnv1a64 }
+&import "../../lib/hashing/fnv1a_digest.xlls" { %Fnv1a64 }
+&import "../../lib/endian.xlls" { @store.le64 }
+&import "../../lib/hashing/digest.xlls" { @digest.parts }
+&import "../../lib/slice.xlls" { %Bytes, @slice.from }
+&import <llvm:memory> { @llvm.memcpy.p0.p0.i64 }
+
+define void @xllc_direct(ptr(&const i8) %input, i64 %n, i64 %cut, &ref [8 x i8] ~out) {
+	@store.le64(&addr(~out[0]), @fnv1a64(%input, %n))
+	&ret
+}
+
+; An empty update follows the first span, even when the second span is empty.
+define void @xllc_stream(ptr(&const i8) %input, i64 %n, i64 %cut, &ref [8 x i8] ~out) {
+	~state: %Fnv1a64
+	~parts: [3 x %Bytes] = zeroinitializer
+	~parts[0] = @slice.from<&const i8>(%input, %cut)
+	~parts[2] = @slice.from<&const i8>(&addr(%input[%cut]), &(sub i64 %n, %cut))
+	%digest = @digest.parts(~state, @slice.from<&const %Bytes>(&addr(~parts[0]), 3))
+	@llvm.memcpy.p0.p0.i64(&addr(~out[0]), %digest/data, 8, false)
+	&ret
+}
