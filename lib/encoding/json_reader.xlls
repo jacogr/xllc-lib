@@ -8,7 +8,8 @@
 &import "hex.xlls" { @hex.decode }
 
 &enum JsonKind { End, Object, EndObject, Array, EndArray, Colon, Comma, String, Number, True, False, Null }
-&enum JsonError { Ok, UnexpectedEnd, Token, Comment, Utf8, Control, Escape, Surrogate, Literal, Number, NoSpace }
+&enum JsonError { Ok, UnexpectedEnd, Token, Comment, Utf8, Control, Escape, Surrogate, Literal, Number, NoSpace,
+	Mismatch, MissingComma, TrailingComma, ExpectedKey, MissingColon, ExpectedValue, Depth, TrailingInput }
 
 ; The input position is the original byte offset, including on failure.
 %JsonReader = &struct { input: %Reader, comments: i1, error: i32 }
@@ -283,6 +284,10 @@ define private i1 @jr.boundary(%JsonReader %r) {
 define i1 @json.next(&ref %JsonReader ~r, &ref(invalidate) %Buffer ~scratch, &ref %JsonToken ~token) {
 	&try icmp eq i32 ~r/error, &JsonError::Ok
 	&try @jr.skip(~r)
+	&ret @jr.token(~r, ~scratch, ~token)
+}
+
+define private i1 @jr.token(&ref %JsonReader ~r, &ref(invalidate) %Buffer ~scratch, &ref %JsonToken ~token) {
 	~token = zeroinitializer
 	~token/start = ~r/input/pos
 	&if @reader.empty(~r/input) { &ret true }
@@ -313,6 +318,120 @@ define i1 @json.next(&ref %JsonReader ~r, &ref(invalidate) %Buffer ~scratch, &re
 		&if !@jr.boundary(~r) { &ret @jr.fail(~r, ~error) }
 	}
 	~token/text = @str.slice(~r/input/bytes, ~token/start, ~r/input/pos)
+	&ret true
+}
+
+; Use a fresh zeroed iterator for each opening token. The caller chooses
+; member or element from the opening kind and consumes one value per item.
+%JsonItems = &struct { started: i1, done: i1 }
+
+define private i1 @jr.required(&ref %JsonReader ~r) {
+	&try icmp eq i32 ~r/error, &JsonError::Ok
+	&try @jr.skip(~r)
+	&if @reader.empty(~r/input) { &ret @jr.fail(~r, &JsonError::UnexpectedEnd) }
+	&ret true
+}
+
+define private i1 @jr.closer(i8 %c) {
+	&if icmp eq i8 %c, ']' { &ret true }
+	&ret icmp eq i8 %c, '}'
+}
+
+; Delimiter lookahead only inspects the original input.
+define private i1 @jr.more(&ref %JsonReader ~r, &ref %JsonItems ~items, i8 %close) {
+	&try icmp eq i32 ~r/error, &JsonError::Ok
+	&if ~items/done { &ret true }
+	&try @jr.required(~r)
+	&if @jr.take(~r, %close) {
+		~items/done = true
+		&ret true
+	}
+	&if @jr.closer(@jr.peek(~r)) { &ret @jr.fail(~r, &JsonError::Mismatch) }
+	&if ~items/started {
+		&if !@jr.take(~r, ',') { &ret @jr.fail(~r, &JsonError::MissingComma) }
+		&try @jr.required(~r)
+		&if icmp eq i8 &(@jr.peek(~r)), %close {
+			&if !~r/comments { &ret @jr.fail(~r, &JsonError::TrailingComma) }
+			~r/input/pos = add i64 ~r/input/pos, 1
+			~items/done = true
+			&ret true
+		}
+		&if @jr.closer(@jr.peek(~r)) { &ret @jr.fail(~r, &JsonError::Mismatch) }
+	}
+	~items/started = true
+	&ret true
+}
+
+; On success check items.done before reading the key or consuming the value.
+define i1 @json.member(&ref %JsonReader ~r, &ref %JsonItems ~items, &ref(invalidate) %Buffer ~keys, &ref %JsonToken ~key) {
+	&try @jr.more(~r, ~items, '}')
+	&if ~items/done { &ret true }
+	&if icmp ne i8 &(@jr.peek(~r)), '"' { &ret @jr.fail(~r, &JsonError::ExpectedKey) }
+	~key = zeroinitializer
+	~key/start = ~r/input/pos
+	&try @jr.string(~r, ~keys, ~key)
+	&try @jr.required(~r)
+	&if !@jr.take(~r, ':') { &ret @jr.fail(~r, &JsonError::MissingColon) }
+	&ret true
+}
+
+define private i1 @jr.value_start(&ref %JsonReader ~r) {
+	%c = @jr.peek(~r)
+	&if @jr.closer(%c) { &ret @jr.fail(~r, &JsonError::ExpectedValue) }
+	&if icmp eq i8 %c, ',' { &ret @jr.fail(~r, &JsonError::ExpectedValue) }
+	&if icmp eq i8 %c, ':' { &ret @jr.fail(~r, &JsonError::ExpectedValue) }
+	&ret true
+}
+
+define i1 @json.element(&ref %JsonReader ~r, &ref %JsonItems ~items) {
+	&try @jr.more(~r, ~items, ']')
+	&if ~items/done { &ret true }
+	&ret @jr.value_start(~r)
+}
+
+; Read a scalar or the opening token of a container. Reject punctuation
+; before consuming it so the diagnostic still points at the offending byte.
+define i1 @json.value(&ref %JsonReader ~r, &ref(invalidate) %Buffer ~scratch, &ref %JsonToken ~token) {
+	&try @jr.required(~r)
+	&try @jr.value_start(~r)
+	&ret @jr.token(~r, ~scratch, ~token)
+}
+
+; Discarded keys and values may share scratch because no view survives
+; the next read. Every container consumes one unit of the recursion budget.
+define private i1 @jr.discard(&ref %JsonReader ~r, &ref(invalidate) %Buffer ~scratch, i32 %remaining) {
+	~token: %JsonToken
+	&try @json.value(~r, ~scratch, ~token)
+	%object = icmp eq i32 ~token/kind, &JsonKind::Object
+	&if !%object {
+		&if icmp ne i32 ~token/kind, &JsonKind::Array { &ret true }
+	}
+	&if icmp eq i32 %remaining, 0 {
+		~r/input/pos = ~token/start
+		&ret @jr.fail(~r, &JsonError::Depth)
+	}
+	~items: %JsonItems = zeroinitializer
+	&while true {
+		&if %object {
+			&try @json.member(~r, ~items, ~scratch, ~token)
+		} &else {
+			&try @json.element(~r, ~items)
+		}
+		&if ~items/done { &ret true }
+		&try @jr.discard(~r, ~scratch, &(sub i32 %remaining, 1))
+	}
+	&ret true
+}
+
+define i1 @json.skip_value(&ref %JsonReader ~r, &ref(invalidate) %Buffer ~scratch) {
+	&ret @jr.discard(~r, ~scratch, 64)
+}
+
+; Call after consuming the complete root, including its closing delimiter.
+define i1 @json.read.finish(&ref %JsonReader ~r) {
+	&try icmp eq i32 ~r/error, &JsonError::Ok
+	&try @jr.skip(~r)
+	&if !@reader.empty(~r/input) { &ret @jr.fail(~r, &JsonError::TrailingInput) }
 	&ret true
 }
 
@@ -449,4 +568,100 @@ define i1 @json.next(&ref %JsonReader ~r, &ref(invalidate) %Buffer ~scratch, &re
 	&try @json.next(~r, ~buf, ~t)
 	&try icmp eq i32 ~t/kind, &JsonKind::End
 	&try icmp eq i64 ~t/start, 17
+}
+
+&cfg(test) {
+	define private i1 @jr.document(%Str %source, i1 %comments, i32 %error, i64 %offset) {
+		~r: %JsonReader = @json.reader(%source)
+		~r/comments = %comments
+		~scratch: %Buffer = zeroinitializer
+		&defer @buffer.reset(~scratch)
+		&if @json.skip_value(~r, ~scratch) {
+			&if @json.read.finish(~r) { &ret icmp eq i32 %error, &JsonError::Ok }
+		}
+		&try icmp eq i32 ~r/error, %error
+		&ret icmp eq i64 ~r/input/pos, %offset
+	}
+}
+
+&test "walk a roots-only JSONC document with comments and trailing commas" {
+	~r: %JsonReader = @json.reader.jsonc(&s"{// imports\0A\22roots\22: [\22lib=vendor/xllc-lib/lib\22, \22vendor\5Cu002fxllc-bindings/bindings/libc\22, /*end*/ ],}")
+	~keys: %Buffer = zeroinitializer
+	~values: %Buffer = zeroinitializer
+	&defer @buffer.reset(~keys)
+	&defer @buffer.reset(~values)
+	~fields: %JsonItems = zeroinitializer
+	~roots: %JsonItems = zeroinitializer
+	~key: %JsonToken
+	~t: %JsonToken
+	&try @json.value(~r, ~values, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::Object
+	&try @json.member(~r, ~fields, ~keys, ~key)
+	&try !~fields/done
+	&try @str.equal(~key/text, &s"roots")
+	&try @json.value(~r, ~values, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::Array
+	&try @json.element(~r, ~roots)
+	&try !~roots/done
+	&try @json.value(~r, ~values, ~t)
+	&try @str.equal(~t/text, &s"lib=vendor/xllc-lib/lib")
+	&try @json.element(~r, ~roots)
+	&try !~roots/done
+	&try @json.value(~r, ~values, ~t)
+	&try @str.equal(~t/text, &s"vendor/xllc-bindings/bindings/libc")
+	&try @json.element(~r, ~roots)
+	&try ~roots/done
+	&try @json.member(~r, ~fields, ~keys, ~key)
+	&try ~fields/done
+	&try @json.read.finish(~r)
+}
+
+&test "skip exactly one nested value without overwriting an escaped key" {
+	~r: %JsonReader = @json.reader(&s"{\22\5Cu006B\22:[{},[],{\22\5Ctb\22:\22\5Cn\22}],\22next\22:null}")
+	~keys: %Buffer = zeroinitializer
+	~values: %Buffer = zeroinitializer
+	&defer @buffer.reset(~keys)
+	&defer @buffer.reset(~values)
+	~items: %JsonItems = zeroinitializer
+	~t: %JsonToken
+	~key: %JsonToken
+	&try @json.value(~r, ~values, ~t)
+	&try @json.member(~r, ~items, ~keys, ~key)
+	&try @json.skip_value(~r, ~values)
+	&try @str.equal(~key/text, &s"k")
+	&try @json.member(~r, ~items, ~keys, ~key)
+	&try @str.equal(~key/text, &s"next")
+	&try @json.value(~r, ~values, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::Null
+	&try @json.member(~r, ~items, ~keys, ~key)
+	&try ~items/done
+	&try @json.read.finish(~r)
+}
+
+&test "reject missing separators, mismatched ends and incomplete documents" {
+	&try @jr.document(&s"[1 2]", false, &JsonError::MissingComma, 3)
+	&try @jr.document(&s"{\22a\22 0}", false, &JsonError::MissingColon, 5)
+	&try @jr.document(&s"{a:0}", true, &JsonError::ExpectedKey, 1)
+	&try @jr.document(&s"{\22a\22:}", true, &JsonError::ExpectedValue, 5)
+	&try @jr.document(&s"[{]", true, &JsonError::Mismatch, 2)
+	&try @jr.document(&s"[0,}", true, &JsonError::Mismatch, 3)
+	&try @jr.document(&s"[] /*x*/ {}", true, &JsonError::TrailingInput, 9)
+	&try @jr.document(&s"//nothing", true, &JsonError::UnexpectedEnd, 9)
+	&try @jr.document(&s"[[0]", false, &JsonError::UnexpectedEnd, 4)
+	&try @jr.document(&s"{\22a\22:", false, &JsonError::UnexpectedEnd, 5)
+}
+
+&test "only JSONC accepts one trailing comma after a nonempty list" {
+	&try @jr.document(&s"[1,]", false, &JsonError::TrailingComma, 3)
+	&try @jr.document(&s"{\22x\22:0,}", false, &JsonError::TrailingComma, 7)
+	&try @jr.document(&s"[,]", true, &JsonError::ExpectedValue, 1)
+	&try @jr.document(&s"{,}", true, &JsonError::ExpectedKey, 1)
+	&try @jr.document(&s"[1,,]", true, &JsonError::ExpectedValue, 3)
+	&try @jr.document(&s"{\22x\22:0,,}", true, &JsonError::ExpectedKey, 7)
+	&try @jr.document(&s"[1,/*x*/]//tail", true, &JsonError::Ok, 0)
+}
+
+&test "skip accepts 64 open containers and rejects the 65th" {
+	&try @jr.document(&s"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]", false, &JsonError::Ok, 0)
+	&try @jr.document(&s"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]", false, &JsonError::Depth, 64)
 }

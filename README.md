@@ -390,10 +390,75 @@ the input length.
 `NoSpace` reports the cursor at failed
 buffer growth and can leave partial scratch contents.
 
-This layer validates individual tokens. The caller checks container
-balance, separators, root count, field policy and trailing input. Run
+The token API validates individual tokens. Use the container operations
+below for separators, nested values and trailing input. Run
 `make test-json-reader` with both [binding directories](#llvm-fixtures)
 set to exercise the inline cases.
+
+### Reading containers
+
+`@json.value` requires a scalar or an opening token. For each `Object` or
+`Array`, keep a fresh zeroed `%JsonItems` until that container closes.
+Call `@json.member` for an object or `@json.element` for an array. Both
+return false on error. On success, check `~items/done` first. True means
+the closing delimiter was consumed, including for an empty container.
+Otherwise consume exactly one value before asking for the next item.
+
+`@json.member` reads the key and colon. Use separate scratch storage for
+the value if you retain the key. Separator and end checks examine the
+input directly. A subsequent member call may reuse the key buffer.
+`@json.element` needs no scratch. Keep each parent iterator while reading
+a nested container and resume it after the nested iterator reaches done.
+
+This example accepts one JSONC object and validates each value without
+building a tree. The caller can inspect the key before or after skipping.
+
+```llvm
+&import "lib/encoding/json_reader.xlls" {
+    %JsonReader, %JsonItems, %JsonToken, &JsonKind::Object,
+    @json.reader.jsonc, @json.value, @json.member, @json.skip_value, @json.read.finish
+}
+&import "lib/buffer.xlls" { %Buffer, @buffer.reset }
+&import "lib/str.xlls" { %Str }
+
+define i1 @read_object(%Str %source) {
+    ~r: %JsonReader = @json.reader.jsonc(%source)
+    ~keys: %Buffer = zeroinitializer
+    ~values: %Buffer = zeroinitializer
+    &defer @buffer.reset(~keys)
+    &defer @buffer.reset(~values)
+    ~items: %JsonItems = zeroinitializer
+    ~token: %JsonToken
+    &try @json.value(~r, ~values, ~token)
+    &try icmp eq i32 ~token/kind, &JsonKind::Object
+    &while true {
+        &try @json.member(~r, ~items, ~keys, ~token)
+        &if ~items/done { &break }
+        &try @json.skip_value(~r, ~values)
+    }
+    &ret @json.read.finish(~r)
+}
+```
+
+`@json.skip_value` validates one complete value starting at its first
+token. It can reuse its scratch for every nested key and string. It allows
+64 simultaneously open containers per skip and reports `Depth` at the
+65th opener. Callers driving their own recursion set their own limit.
+After consuming one complete root, call `@json.read.finish` to check only
+the remaining whitespace and optional comments. To validate a whole
+document, use `skip_value` followed by `read.finish` on a fresh reader.
+
+Strict mode rejects comments and trailing commas. JSONC also permits
+one trailing comma after a nonempty object or array, even with comments
+before the closing delimiter. Keys must still be quoted. Missing or
+doubled entries fail in both modes. Field names and duplicates are
+caller policy.
+
+Structural errors use the same byte cursor as token errors. Look for
+`Mismatch` at a wrong closer, `MissingComma`, `MissingColon`, `ExpectedKey`
+or `ExpectedValue` at an unexpected byte, `TrailingComma` at the closer
+in strict mode, and `TrailingInput` at the first extra byte. A required
+token or delimiter missing at EOF gives `UnexpectedEnd`.
 
 ## JSON writer
 
