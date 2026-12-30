@@ -126,3 +126,22 @@ jobs:
         run: |
           make bench LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
           cat build/bench/*/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+  epyc:
+    if: github.event_name == 'pull_request' && github.head_ref == 'codex/epyc-v3-bench'
+    needs: nightly
+    name: EPYC trial / ${{ matrix.trial }}
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux-x86_64]
+        trial: [1, 2, 3]
+    env:
+      LLVM_BIN: /usr/lib/llvm-21/bin
+    steps:
+      - *checkout
+      - *download
+      - *bindings
+      - name: Pair baseline and candidate
+        run: LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm" bash bench/epyc/run.sh
