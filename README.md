@@ -732,6 +732,8 @@ before extraction and check the reported version before testing.
 
 ## Planned modules
 
+- [Generic collections](docs/collections.md) covers the proposed set, map, bitset and sorted helpers.
+
 - `read` and `write` will check slice bounds before using `endian`.
 
 ## License
