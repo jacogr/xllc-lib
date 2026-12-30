@@ -57,6 +57,7 @@ define run_denied
 endef
 
 test-core: version
+	"$(XLLC)" test lib/slice.xlls
 	@mkdir -p build
 	$(call run_tests,tests,build)
 	$(call run_denied,tests,build)

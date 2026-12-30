@@ -108,6 +108,33 @@ their original bytes. Views provide no trailing terminator.
 - `@str.hash(text)` uses `@bytes.hash` to compute 64-bit FNV-1a over
   exactly the bytes in the view.
 
+### Checking scratch space
+
+`@slice.overlaps(left, right)` accepts read-only and writable byte slices.
+It returns true when they share at least one byte. Adjacent ranges and
+empty ranges (including null empty slices) never overlap.
+
+Supply live, contiguous ranges that do not wrap, in one flat address space
+where pointer values fit in 64 bits and order bytes by address. The check
+compares the distance between starts with the earlier range's length.
+It neither reads the bytes nor validates the pointers.
+
+```llvm
+&import "../lib/slice.xlls" { %Bytes, %Slice, @slice.overlaps }
+
+define i1 @scratch_ok(%Slice(i8) %scratch, %Bytes %input, %Slice(i8) %output) {
+	&try !@slice.overlaps(%scratch, %input)
+	&try !@slice.overlaps(%scratch, %output)
+	&ret true
+}
+```
+
+Call this before writing scratch. To report the conflicting pair, replace
+each `&try` with an `&if @slice.overlaps(...)` branch that reports
+`scratch/input` or `scratch/output` before returning false. Input and output
+may still overlap when the final copy supports it. Checks are opt-in.
+Borrow contracts do not imply disjointness or add `noalias`.
+
 ## UTF-8 traversal
 
 `lib/encoding/utf8.xlls` borrows a counted byte range without allocation.
