@@ -1,0 +1,206 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../array.xlls" { @array.reserve }
+&import "../key.xlls" { %Key }
+&import "../memory/heap.xlls" { @heap.release }
+&import "../size.xlls" { @size.add }
+&import "../slice.xlls" { %Slice }
+&import "hash_index.xlls" {
+	%HashIndex, %HashVacancy, @hash_index.find, @hash_index.probe,
+	@hash_index.reserve, @hash_index.publish, @hash_index.destroy
+}
+
+; Own dense keys and index slots. The index length is the initialized prefix.
+; Start zeroed. Keep key backing live and immutable until destruction.
+%Set = &struct<K> { data: ptr(K), cap: i64, index: %HashIndex }
+
+; Borrow the keys in first-insertion order until the next successful mutation.
+define<K> &borrowed %Slice(&const K) @set.view(&const %Set(K) ~set) {
+	~view: %Slice(&const K)
+	~view/data = ~set/data
+	~view/len = ~set/index/len
+	&ret ~view
+}
+
+define<K: %Key> i1 @set.contains(&const %Set(K) ~set, &const K ~key) {
+	&if %position = @hash_index.find(~set/index, ~set/data, ~key) { &ret true }
+	&ret false
+}
+
+; Reserve a total count. Grow the index first so failed key allocation can
+; leave spare slots but never moves the keys or publishes a new position.
+define<K> i1 @set.reserve(&ref(invalidate = success) %Set(K) ~set, i64 %count) {
+	&if icmp ule i64 %count, ~set/index/len { &ret true }
+	&try @hash_index.reserve(~set/index, %count)
+	%extra = sub i64 %count, ~set/index/len
+	&ret @array.reserve(~set/data, ~set/cap, ~set/index/len, %extra)
+}
+
+; Only a miss needs stack storage for a snapshot. Capture the key before
+; either allocation can move. Copies of descriptors are shallow.
+define<K> private i1 @set.append(&ref(invalidate = success) %Set(K) ~set, &const K ~key, %HashVacancy %miss) {
+	~copy: K = ~key
+	~count: i64
+	&try @size.add(~set/index/len, 1, ~count)
+	&try @set.reserve(~set, ~count)
+	~set/data[~set/index/len] = ~copy
+	@hash_index.publish(~set/index, %miss)
+	&ret true
+}
+
+; A hit succeeds with false before any reservation or key copy.
+define<K: %Key> !i1 @set.insert(&ref(invalidate = success) %Set(K) ~set, &const K ~key) {
+	~miss: %HashVacancy = zeroinitializer
+	&if %found = @hash_index.probe(~set/index, ~set/data, ~key, ~miss) { &ret false }
+	&try @set.append(~set, ~key, ~miss)
+	&ret true
+}
+
+; Release both allocations, leaving all referenced resources with the caller.
+define<K> void @set.destroy(&ref(invalidate) %Set(K) ~set) {
+	@hash_index.destroy(~set/index)
+	@heap.release(~set/data)
+	~set = zeroinitializer
+	&ret
+}
+
+&cfg(test) {
+	&import "../size.xlls" { &Size.Max }
+	&import "../str.xlls" { %Str, @str.hash, @str.equal }
+
+	define private i64 @set.collision(i64 %key) { &ret 15 }
+	define private i1 @set.equal(i64 %left, i64 %right) { &ret icmp eq i64 %left, %right }
+	&impl %Key for i64 { hash = @set.collision, equal = @set.equal }
+	&impl %Key for %Str { hash = @str.hash, equal = @str.equal }
+
+	; An unsupported key alignment rejects dense growth after slot reservation.
+	%WideKey = &struct { id: i64, data: <32 x i32> }
+	define private i64 @wide_key.hash(&const %WideKey ~key) { &ret ~key/id }
+	define private i1 @wide_key.equal(&const %WideKey ~a, &const %WideKey ~b) {
+		&ret icmp eq i64 ~a/id, ~b/id
+	}
+	&impl %Key for %WideKey { hash = @wide_key.hash, equal = @wide_key.equal }
+}
+
+&test "insertion order survives collisions and both growth boundaries" {
+	~set: %Set(i64) = zeroinitializer
+	&defer @set.destroy(~set)
+	~key: i64 = 0
+	&try !~set.contains(~key)
+	%empty = ~set.view()
+	&try icmp eq i64 %empty/len, 0
+	&try icmp eq ptr %empty/data, null
+	&while icmp ult i64 ~key, 8 {
+		%added = &try ~set.insert(~key)
+		&try %added
+		~key = add i64 ~key, 1
+	}
+	; An existing key borrowed at the dense limit must not grow the array.
+	%full = ~set/data
+	%repeat = &try ~set.insert(~set/data[7])
+	&try !%repeat
+	&try icmp eq ptr ~set/data, %full
+	; Growth changes cap from 8 to 16. The inserted key must still be 8.
+	&try icmp eq i64 ~set/cap, 8
+	%captured = &try ~set.insert(~set/cap)
+	&try %captured
+	&try icmp eq i64 ~set/cap, 16
+	&try ~set.contains(~key)
+	~key = 9
+	&while icmp ult i64 ~key, 12 {
+		%fresh = &try ~set.insert(~key)
+		&try %fresh
+		~key = add i64 ~key, 1
+	}
+	; A duplicate from the set itself must bypass index growth.
+	%slots = ~set/index/data
+	%keys = ~set/data
+	%duplicate = &try ~set.insert(~set/data[11])
+	&try !%duplicate
+	&try icmp eq ptr ~set/index/data, %slots
+	&try icmp eq ptr ~set/data, %keys
+	&try icmp eq i64 ~set/index/cap, 16
+	&try !~set.contains(~key)
+	&while icmp ult i64 ~key, 40 {
+		%next = &try ~set.insert(~key)
+		&try %next
+		~key = add i64 ~key, 1
+	}
+	%view = ~set.view()
+	&try icmp eq i64 %view/len, 40
+	~i: i64 = 0
+	&while icmp ult i64 ~i, %view/len {
+		&try icmp eq i64 %view/data[~i], ~i
+		&try ~set.contains(~i)
+		~i = add i64 ~i, 1
+	}
+}
+
+&test "failed reserve preserves membership and order for retry and reuse" {
+	~set: %Set(i64) = zeroinitializer
+	&defer @set.destroy(~set)
+	&try ~set.reserve(0)
+	&try icmp eq ptr ~set/data, null
+	&try icmp eq ptr ~set/index/data, null
+	~first: i64 = 23
+	~second: i64 = 5
+	%added = &try ~set.insert(~first)
+	&try %added
+	%old = ~set.view()
+	&try !~set.reserve(&Size.Max)
+	&try icmp eq i64 %old/data[0], 23
+	&try ~set.contains(~first)
+	&try !~set.contains(~second)
+	&try ~set.reserve(100)
+	&try ~set.reserve(1)
+	%next = &try ~set.insert(~second)
+	&try %next
+	%view = ~set.view()
+	&try icmp eq i64 %view/len, 2
+	&try icmp eq i64 %view/data[0], 23
+	&try icmp eq i64 %view/data[1], 5
+	~set.destroy()
+	&try icmp eq ptr ~set/data, null
+	&try icmp eq i64 ~set/cap, 0
+	&try !~set.contains(~first)
+	%again = &try ~set.insert(~second)
+	&try %again
+	%reused = ~set.view()
+	&try icmp eq i64 %reused/len, 1
+	&try icmp eq i64 %reused/data[0], 5
+}
+
+&test "equal byte keys retain the original backing" {
+	~byte: i8 = 65
+	~first: %Str = zeroinitializer
+	~first/data = &addr(~byte)
+	~first/len = 1
+	~other: %Str = &s"A"
+	~set: %Set(%Str) = zeroinitializer
+	&defer @set.destroy(~set)
+	%inserted = &try @set.insert(~set, ~first)
+	&try %inserted
+	&try @set.contains(~set, ~other)
+	%duplicate = &try @set.insert(~set, ~other)
+	&try !%duplicate
+	%view = @set.view(~set)
+	&try icmp eq i64 %view/len, 1
+	&try icmp eq ptr %view/data[0]/data, &addr(~byte)
+}
+
+&test "failed dense allocation publishes no key" {
+	~set: %Set(%WideKey) = zeroinitializer
+	&defer @set.destroy(~set)
+	~key: %WideKey = zeroinitializer
+	&try icmp ugt i64 &alignof(%WideKey), 64
+	&if %unexpected = ~set.insert(~key) {
+		&try false
+	} &else {
+		&try icmp ne ptr ~set/index/data, null
+		&try icmp eq ptr ~set/data, null
+		&try !~set.contains(~key)
+		%view = ~set.view()
+		&try icmp eq i64 %view/len, 0
+	}
+}

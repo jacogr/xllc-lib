@@ -577,6 +577,49 @@ Both modules use caller storage without allocation or a trailing NUL.
   starts the digits in the range `[index, 20)`. Zero writes one digit
   at index 19. Earlier bytes remain unchanged.
 
+## Insertion-ordered set
+
+Import [`lib/collections/set.xlls`](lib/collections/set.xlls) with libc
+bindings. A zeroed `%Set(K)` owns its dense key array and index. Use
+shallow-copyable keys with a stable [`%Key` implementation](#looking-up-integer-keys).
+Keep any referenced backing live, immutable and separate from movable set
+storage. Treat the fields as internal and avoid copying a live set.
+
+```llvm
+&import "../lib/collections/set.xlls" { %Set, @set.insert, @set.contains, @set.view, @set.destroy }
+&import "../lib/key.xlls" { %Key }
+&import "../lib/integer.xlls" { @i32.hash, @i32.equal }
+
+&impl %Key for i32 { hash = @i32.hash, equal = @i32.equal }
+
+define !i1 @example() {
+    ~set: %Set(i32) = zeroinitializer
+    &defer @set.destroy(~set)
+    ~key: i32 = 7
+    %added = &try ~set.insert(~key)
+    &try ~set.contains(~key)
+    %keys = ~set.view()
+    &try icmp eq i32 %keys/data[0], 7
+    &ret %added
+}
+```
+
+- `contains` and `insert` borrow a key. Bind a literal to a local first.
+  `insert` returns `!i1`. A new key returns true. A duplicate succeeds with
+  false before any allocation and keeps the original key and position.
+  Use a binding with `&try` to propagate failure or handle it with `&if`
+  and an explicit `&else`. Only a miss needs a shallow key snapshot before growth.
+- `view()` returns a borrowed `%Slice(&const K)` in first-insertion order.
+  Its length is the number of keys. Reacquire the view after successful
+  `insert` or `reserve`, including a successful duplicate. Copy a view
+  element to a local before passing it back to a mutating operation.
+- Import `@set.reserve` to reserve a total key count. Failure of either
+  reservation or insertion preserves keys, order and length. The index may
+  retain extra capacity. Key storage grows last so an existing key view
+  survives failure. Retry with a feasible count or when memory is available.
+- `destroy` invalidates all views, releases both allocations and restores
+  the reusable zero state. Referenced resources remain the caller's responsibility.
+
 ## Shared hash index
 
 Import `%HashIndex`, `%HashVacancy` and the operations below from
@@ -773,8 +816,8 @@ run separately from the executable and rejection cases in `tests/llvm/`.
 ### Optional libc fixtures
 
 Set `BINDINGS_DIR` to include the allocation suite. `make test-libc` runs
-`xllc test lib/memory -I "$BINDINGS_DIR"` and the executable consumers
-under `tests/libc/`. The compiler resolves `<stdlib.h>` to `stdlib.h.xlls`
+inline memory, hash index and set tests plus the executable consumers
+and rejection cases under `tests/libc/`. The compiler resolves `<stdlib.h>` to `stdlib.h.xlls`
 under this root. Consumers using both allocation and cursor modules need
 both `-I "$BINDINGS_DIR"` and `-I "llvm=$LLVM_BINDINGS_DIR"`.
 
