@@ -1052,26 +1052,33 @@ below-1× target before rounding. Timing is informational. Each row of
 `rounds.txt` records size, offset, round, calls and total nanoseconds for
 direct, historical, streaming, blake2b_simd and libsodium in that order.
 
-### SHA-512 comparisons
+### SHA-256 and SHA-512 comparisons
 
-Run `make bench-sha512 LLVM_BINDINGS_DIR=path/to/bindings/llvm` with
-Cargo, Python 3 and OpenSSL 3 development files. The benchmark compares
-XLLC, RustCrypto sha2 and OpenSSL EVP in one process. It also measures
-`@sha512.parts`, the helper used by Ed25519. All seven paths must match
-Python hashlib on aligned and offset-one prefixes before timing begins.
-The 21 sizes include 111–113, 127–129, 239–241 and 255–257 bytes.
+Run `make bench-sha256` or `make bench-sha512` with
+`LLVM_BINDINGS_DIR=path/to/bindings/llvm`, Cargo, Python 3 and OpenSSL 3
+development files. Both targets compare XLLC, RustCrypto sha2 and OpenSSL
+EVP in one process. SHA-512 also measures `@sha512.parts`, the helper
+used by Ed25519. Every path must match Python hashlib on aligned and
+offset-one prefixes before timing begins.
 
-Each streaming path receives up to 32 bytes, another up to 32 bytes,
-then the remainder, including empty spans. This matches the Ed25519
-split for inputs of at least 64 bytes. All paths write a separate 64-byte
+| Digest | Output | Padding boundaries tested | Paths | Paired rounds |
+| --- | ---: | --- | ---: | ---: |
+| SHA-256 | 32 bytes | 55–57 and 119–121 bytes | 6 | 24 |
+| SHA-512 | 64 bytes | 111–113 and 239–241 bytes | 7 | 28 |
+
+Each target covers 21 lengths through 65,536 bytes, including both sides
+of block boundaries. Streaming receives up to 32 bytes, another up to
+32 bytes, then the remainder, including empty spans. This matches the
+Ed25519 split for inputs of at least 64 bytes. All paths write a separate
 result. Generic XLLC streaming includes copying the borrowed digest.
 OpenSSL fetches the algorithm once and creates a fresh context per hash.
 Linux x86-64 uses x86-64-v3 for the compiled benchmark and RustCrypto.
 ARM64 uses compiler defaults. OpenSSL uses its installed dispatch.
 
-After warmup, 28 paired rounds rotate all seven paths in both directions.
-`build/bench/sha512/summary.md` reports median ns/hash, paired ratios
-and object sizes for the standalone module and its benchmark bridge.
+After warmup, paired rounds rotate all paths in both directions. Each
+path occupies each timing position four times. See `summary.md` under
+`build/bench/sha256/` or `build/bench/sha512/` for median ns/hash, paired
+ratios and object sizes for the standalone module and its benchmark bridge.
 Bold competitor ratios mark results at or above 1× before rounding.
 Each `rounds.txt` row records size, offset, round, calls and total
 nanoseconds in the latency table’s column order. Timings are informational.
