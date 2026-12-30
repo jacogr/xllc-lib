@@ -1,0 +1,218 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Mixing helpers adapted from blake2b.xlls. Copyright (c) 2026 ragnarox contributors.
+
+; BLAKE3 specification sections 2 and 3. Unkeyed hashing, 32 output bytes.
+&import <llvm:bit> { @llvm.fshr.i32 }
+&import <llvm:memory> { @llvm.memcpy.p0.p0.i64 }
+&import "../slice.xlls" { %Bytes, @slice.from }
+&import "../endian.xlls" { @load.le32, @store.le32 }
+&import "digest.xlls" { %Digest }
+
+; One saved left subtree per set bit in the completed chunk count.
+; A message shorter than 2^64 bytes needs at most 54 such subtrees.
+%Blake3 = &struct {
+	cv: [8 x i32], block: [64 x i8], used: i64, blocks: i64, chunk: i64,
+	stack: [54 x [8 x i32]], depth: i64
+}
+&impl %Digest for %Blake3 { init = @blake3.init, update = @blake3.update, finish = @blake3.finish }
+
+; Both chunks and parent nodes start from the unkeyed initialization vector.
+define private void @blake3.iv(&ref [8 x i32] ~cv) {
+	~cv = [
+		i32 u0x6A09E667, i32 u0xBB67AE85, i32 u0x3C6EF372, i32 u0xA54FF53A,
+		i32 u0x510E527F, i32 u0x9B05688C, i32 u0x1F83D9AB, i32 u0x5BE0CD19
+	]
+	&ret
+}
+
+; G mixes four distinct lanes with two scheduled words modulo 2^32.
+define private void @blake3.mix(&ref i32 ~a, &ref i32 ~b, &ref i32 ~c, &ref i32 ~d, i32 %x, i32 %y) {
+	~a = add i32 &(add i32 ~a, ~b), %x
+	%p = xor i32 ~d, ~a
+	~d = @llvm.fshr.i32(%p, %p, 16)
+	~c = add i32 ~c, ~d
+	%q = xor i32 ~b, ~c
+	~b = @llvm.fshr.i32(%q, %q, 12)
+	~a = add i32 &(add i32 ~a, ~b), %y
+	%r = xor i32 ~d, ~a
+	~d = @llvm.fshr.i32(%r, %r, 8)
+	~c = add i32 ~c, ~d
+	%s = xor i32 ~b, ~c
+	~b = @llvm.fshr.i32(%s, %s, 7)
+	ret void
+}
+
+; Mix four columns followed by four diagonals.
+define private void @blake3.round(&ref [16 x i32] ~v, &const [16 x i32] ~m,
+		i64 %i0, i64 %i1, i64 %i2, i64 %i3, i64 %i4, i64 %i5, i64 %i6, i64 %i7,
+		i64 %i8, i64 %i9, i64 %i10, i64 %i11, i64 %i12, i64 %i13, i64 %i14, i64 %i15) alwaysinline {
+	@blake3.mix(~v[0], ~v[4], ~v[8], ~v[12], ~m[%i0], ~m[%i1])
+	@blake3.mix(~v[1], ~v[5], ~v[9], ~v[13], ~m[%i2], ~m[%i3])
+	@blake3.mix(~v[2], ~v[6], ~v[10], ~v[14], ~m[%i4], ~m[%i5])
+	@blake3.mix(~v[3], ~v[7], ~v[11], ~v[15], ~m[%i6], ~m[%i7])
+	@blake3.mix(~v[0], ~v[5], ~v[10], ~v[15], ~m[%i8], ~m[%i9])
+	@blake3.mix(~v[1], ~v[6], ~v[11], ~v[12], ~m[%i10], ~m[%i11])
+	@blake3.mix(~v[2], ~v[7], ~v[8], ~v[13], ~m[%i12], ~m[%i13])
+	@blake3.mix(~v[3], ~v[4], ~v[9], ~v[14], ~m[%i14], ~m[%i15])
+	ret void
+}
+
+; The first eight output words are sufficient for both chaining and the digest.
+define private void @blake3.compress(&ref [8 x i32] ~cv, &const [16 x i32] ~m, i64 %counter, i32 %len, i32 %flags) {
+	~v: [16 x i32]
+	~i: i64 = 0
+	; Start with the chaining value and the first four IV words.
+	&while icmp ult i64 ~i, 8 {
+		~v[~i] = ~cv[~i]
+		~i = add i64 ~i, 1
+	}
+	~v[8] = u0x6A09E667
+	~v[9] = u0xBB67AE85
+	~v[10] = u0x3C6EF372
+	~v[11] = u0xA54FF53A
+	~v[12] = trunc i64 %counter to i32
+	~v[13] = trunc i64 &(lshr i64 %counter, 32) to i32
+	~v[14] = %len
+	~v[15] = %flags
+
+	; Apply the BLAKE3 message permutation between consecutive rounds.
+	@blake3.round(~v, ~m, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+	@blake3.round(~v, ~m, 2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8)
+	@blake3.round(~v, ~m, 3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1)
+	@blake3.round(~v, ~m, 10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6)
+	@blake3.round(~v, ~m, 12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4)
+	@blake3.round(~v, ~m, 9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7)
+	@blake3.round(~v, ~m, 11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13)
+
+	~i = 0
+	; Fold the upper half into the lower half.
+	&while icmp ult i64 ~i, 8 {
+		~cv[~i] = xor i32 ~v[~i], ~v[&(add i64 ~i, 8)]
+		~i = add i64 ~i, 1
+	}
+	&ret
+}
+
+; Compress a buffered leaf block with its chunk index. CHUNK_START is bit 0.
+define private void @blake3.leaf(&ref %Blake3 ~s, i32 %flags) {
+	~m: [16 x i32] = zeroinitializer
+	~i: i64 = 0
+	; Decode each word even when the input came from an unaligned span.
+	&while icmp ult i64 ~i, 16 {
+		~m[~i] = @load.le32(&addr(~s/block[&(mul i64 ~i, 4)]))
+		~i = add i64 ~i, 1
+	}
+	%start = zext i1 &(icmp eq i64 ~s/blocks, 0) to i32
+	@blake3.compress(~s/cv, ~m, ~s/chunk, &(trunc i64 ~s/used to i32), &(or i32 %flags, %start))
+	&ret
+}
+
+; Pop the left sibling. A parent always consumes exactly two chaining values.
+define private void @blake3.parent(&ref %Blake3 ~s, i1 %root) {
+	~s/depth = sub i64 ~s/depth, 1
+	~m: [16 x i32] = zeroinitializer
+	~i: i64 = 0
+	; Child words are already decoded in little-endian order.
+	&while icmp ult i64 ~i, 8 {
+		~m[~i] = ~s/stack[~s/depth][~i]
+		~m[&(add i64 ~i, 8)] = ~s/cv[~i]
+		~i = add i64 ~i, 1
+	}
+	@blake3.iv(~s/cv)
+	; PARENT is bit 2. Only the final fold also sets ROOT (bit 3).
+	%flags = select i1 %root, i32 12, i32 4
+	@blake3.compress(~s/cv, ~m, 0, 64, %flags)
+	&ret
+}
+
+; A following byte proves this full block cannot be the root.
+define private void @blake3.advance(&ref %Blake3 ~s) {
+	; Block 15 ends the chunk. Earlier blocks only advance its chaining value.
+	&if icmp eq i64 ~s/blocks, 15 {
+		@blake3.leaf(~s, 2)
+		~s/chunk = add i64 ~s/chunk, 1
+		~n = ~s/chunk
+		; Each trailing zero joins two subtrees of equal size.
+		&while icmp eq i64 &(and i64 ~n, 1), 0 {
+			@blake3.parent(~s, false)
+			~n = lshr i64 ~n, 1
+		}
+		~s/stack[~s/depth] = ~s/cv
+		~s/depth = add i64 ~s/depth, 1
+		@blake3.iv(~s/cv)
+		~s/blocks = 0
+	} &else {
+		@blake3.leaf(~s, 0)
+		~s/blocks = add i64 ~s/blocks, 1
+	}
+	~s/used = 0
+	&ret
+}
+
+; No prior stack entry or buffered byte is live after initialization.
+define void @blake3.init(&ref(invalidate) %Blake3 ~s) {
+	@blake3.iv(~s/cv)
+	~s/used = 0
+	~s/blocks = 0
+	~s/chunk = 0
+	~s/depth = 0
+	&ret
+}
+
+; Borrow each span only for this call. Keep the final block pending even
+; at a chunk boundary, since only finish knows whether to set ROOT.
+define void @blake3.update(&ref(invalidate) %Blake3 ~s, %Bytes %part) {
+	~i: i64 = 0
+	; An empty update must leave a pending full block intact.
+	&while icmp ult i64 ~i, %part/len {
+		; Flush only when the next byte is available.
+		&if icmp eq i64 ~s/used, 64 { @blake3.advance(~s) }
+		%room = sub i64 64, ~s/used
+		%left = sub i64 %part/len, ~i
+		%n = select i1 &(icmp ult i64 %left, %room), i64 %left, i64 %room
+		@llvm.memcpy.p0.p0.i64(&addr(~s/block[~s/used]), &addr(%part/data[~i]), %n, false)
+		~s/used = add i64 ~s/used, %n
+		~i = add i64 ~i, %n
+	}
+	&ret
+}
+
+; Complete the last chunk and fold all saved left subtrees from right to left.
+define private void @blake3.end(&ref %Blake3 ~s, ptr(i8) %out) {
+	~i = ~s/used
+	; Empty input produces one zero-length block. Full blocks need no padding.
+	&while icmp ult i64 ~i, 64 {
+		~s/block[~i] = 0
+		~i = add i64 ~i, 1
+	}
+	; Set CHUNK_END (bit 1) and also ROOT for a single chunk.
+	%flags = select i1 &(icmp eq i64 ~s/depth, 0), i32 10, i32 2
+	@blake3.leaf(~s, %flags)
+	; For a multi-chunk message the last parent is the root instead.
+	&while icmp ne i64 ~s/depth, 0 {
+		@blake3.parent(~s, &(icmp eq i64 ~s/depth, 1))
+	}
+	~i = 0
+	; Serialize only the first 32 bytes of root output block zero.
+	&while icmp ult i64 ~i, 8 {
+		@store.le32(&addr(%out[&(mul i64 ~i, 4)]), ~s/cv[~i])
+		~i = add i64 ~i, 1
+	}
+	&ret
+}
+
+; Reuse the completed block for a result that borrows the state.
+define &borrowed(~s) %Bytes @blake3.finish(&ref(invalidate) %Blake3 ~s) {
+	@blake3.end(~s, &addr(~s/block[0]))
+	&ret @slice.from<&const i8>(&addr(~s/block[0]), 32)
+}
+
+; Unkeyed BLAKE3 with a separate caller-owned destination.
+define void @blake3(%Bytes %input, &ref [32 x i8] ~out) {
+	~s: %Blake3
+	@blake3.init(~s)
+	@blake3.update(~s, %input)
+	@blake3.end(~s, &addr(~out[0]))
+	&ret
+}

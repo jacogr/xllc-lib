@@ -3,6 +3,7 @@
 
 &import "../../lib/hashing/digest.xlls" { @digest.parts }
 &import "../../lib/hashing/blake2b.xlls" { %Blake2b256, @blake2b.256 }
+&import "../../lib/hashing/blake3.xlls" { %Blake3, @blake3 }
 &import "../../lib/hashing/sha256.xlls" { %Sha256, @sha256 }
 &import "../../lib/hashing/sha512.xlls" { %Sha512, @sha512 }
 &import "../../lib/hashing/fnv1a.xlls" { @fnv1a64 }
@@ -18,12 +19,15 @@ define private i1 @splits(%Bytes %input) {
 	~sha256: %Sha256
 	~expected256: [32 x i8]
 	~blake: %Blake2b256
+	~tree: %Blake3
+	~expected3: [32 x i8]
 	~fnv: %Fnv1a64
 	~wide: [64 x i8]
 	~short: [32 x i8]
 	@sha256(%input, ~expected256)
 	@sha512(%input, ~wide)
 	@blake2b.256(%input, ~short)
+	@blake3(%input, ~expected3)
 	%integer = @fnv1a64(%input/data, %input/len)
 	~spans: [5 x %Bytes] = zeroinitializer
 	%parts = @slice.from<&const %Bytes>(&addr(~spans[0]), 5)
@@ -35,6 +39,7 @@ define private i1 @splits(%Bytes %input) {
 		&try @str.equal(@digest.parts(~sha256, %parts), @slice.from<&const i8>(&addr(~expected256[0]), 32))
 		&try @str.equal(@digest.parts(~sha, %parts), @slice.from<&const i8>(&addr(~wide[0]), 64))
 		&try @str.equal(@digest.parts(~blake, %parts), @slice.from<&const i8>(&addr(~short[0]), 32))
+		&try @str.equal(@digest.parts(~tree, %parts), @slice.from<&const i8>(&addr(~expected3[0]), 32))
 		%bytes = @digest.parts(~fnv, %parts)
 		&try icmp eq i64 %bytes/len, 8
 		&try icmp eq i64 &(@load.le64(%bytes/data)), %integer
