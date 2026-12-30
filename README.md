@@ -612,6 +612,23 @@ in the position field marks a vacancy. The first 16 slots admit 12 entries.
 Growth doubles capacity until at least one quarter of slots remain vacant
 and rebuilds positions from cached hashes.
 
+## Bounded bit set
+
+Import `%BitSet` and the `@bitset` operations from
+`lib/collections/bitset.xlls`. Pass a writable `%Slice(i64)` and an unsigned
+bit count to `@bitset.from(words, bits)`. It returns none without writing
+if the slice is short. Success clears the first ⌈bits / 64⌉ words and
+borrows them without allocation. Zero bits accept an empty null slice.
+Copies share the words. Keep them live and use the bit set operations
+for mutation.
+
+Bit zero is the low bit of word zero and bit 64 starts word one.
+`@bitset.contains(set, index)` returns false for absent or out-of-range
+bits. `@bitset.set` and `@bitset.unset` succeed even on repeated updates.
+They return false without writing for indices at or beyond the bit count.
+`@bitset.reset(set)` clears the same words as construction, including high
+padding bits. Extra words stay untouched. No wire format is defined.
+
 ## Borrowed string index
 
 Import `%Index` and its operations from `lib/collections/index.xlls` with
