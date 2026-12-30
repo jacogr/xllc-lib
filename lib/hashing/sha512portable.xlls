@@ -1,0 +1,146 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+&import "../endian.xlls" { @load.be64 }
+&include "sha512constants.xlls"
+&import <llvm:bit> { @llvm.fshr.i64 }
+
+; Rotate a 64-bit word to the right by a fixed round distance.
+define private i64 @sha512.rotate(i64 %x, i64 %count) {
+	&ret @llvm.fshr.i64(%x, %x, %count)
+}
+
+; FIPS 180-4 section 6.4.2. Rotate the argument order instead of copying six words.
+define private void @sha512.round(&ref i64 ~a, &ref i64 ~b, &ref i64 ~c, &ref i64 ~d,
+		&ref i64 ~e, &ref i64 ~f, &ref i64 ~g, &ref i64 ~last, i64 %kw) alwaysinline {
+	%sum1 = xor i64 &(xor i64 &(@sha512.rotate(~e, 14)), &(@sha512.rotate(~e, 18))), &(@sha512.rotate(~e, 41))
+	%ch = xor i64 &(and i64 ~e, ~f), &(and i64 &(xor i64 ~e, -1), ~g)
+	%round = add i64 ~last, %kw
+	%t1 = add i64 %round, &(add i64 %sum1, %ch)
+	%sum0 = xor i64 &(xor i64 &(@sha512.rotate(~a, 28)), &(@sha512.rotate(~a, 34))), &(@sha512.rotate(~a, 39))
+	%maj = xor i64 &(and i64 ~a, ~b), &(and i64 &(xor i64 ~a, ~b), ~c)
+	%t2 = add i64 %sum0, %maj
+	~d = add i64 ~d, %t1
+	~last = add i64 %t1, %t2
+	ret void
+}
+
+; Consume W[t-16], W[t-15], W[t-7] and W[t-2] before replacing the oldest word.
+define private i64 @sha512.expand(i64 %v, i64 %x, i64 %u, i64 %y) alwaysinline {
+	%s0 = xor i64 &(xor i64 &(@sha512.rotate(%x, 1)), &(@sha512.rotate(%x, 8))), &(lshr i64 %x, 7)
+	%s1 = xor i64 &(xor i64 &(@sha512.rotate(%y, 19)), &(@sha512.rotate(%y, 61))), &(lshr i64 %y, 6)
+	&ret add i64 &(add i64 %v, %u), &(add i64 %s0, %s1)
+}
+
+; Expand one big-endian block and apply eighty rounds modulo 2^64.
+define internal void @sha512.compress(&ref [8 x i64] ~h, ptr(&const i8) %block) {
+	~w: [16 x i64]
+	~i: i64 = 0
+	; Decode the initial sixteen words without alignment requirements.
+	&while icmp ult i64 ~i, 16 {
+		~w[~i] = @load.be64(&addr(%block[&(mul i64 ~i, 8)]))
+		~i = add i64 ~i, 1
+	}
+	~a: i64 = ~h[0]
+	~b: i64 = ~h[1]
+	~c: i64 = ~h[2]
+	~d: i64 = ~h[3]
+	~e: i64 = ~h[4]
+	~f: i64 = ~h[5]
+	~g: i64 = ~h[6]
+	~last: i64 = ~h[7]
+	%k0: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 0
+	@sha512.round(~a, ~b, ~c, ~d, ~e, ~f, ~g, ~last, &(add i64 %k0[0], ~w[0]))
+	%k1: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 1
+	@sha512.round(~last, ~a, ~b, ~c, ~d, ~e, ~f, ~g, &(add i64 %k1[0], ~w[1]))
+	%k2: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 2
+	@sha512.round(~g, ~last, ~a, ~b, ~c, ~d, ~e, ~f, &(add i64 %k2[0], ~w[2]))
+	%k3: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 3
+	@sha512.round(~f, ~g, ~last, ~a, ~b, ~c, ~d, ~e, &(add i64 %k3[0], ~w[3]))
+	%k4: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 4
+	@sha512.round(~e, ~f, ~g, ~last, ~a, ~b, ~c, ~d, &(add i64 %k4[0], ~w[4]))
+	%k5: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 5
+	@sha512.round(~d, ~e, ~f, ~g, ~last, ~a, ~b, ~c, &(add i64 %k5[0], ~w[5]))
+	%k6: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 6
+	@sha512.round(~c, ~d, ~e, ~f, ~g, ~last, ~a, ~b, &(add i64 %k6[0], ~w[6]))
+	%k7: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 7
+	@sha512.round(~b, ~c, ~d, ~e, ~f, ~g, ~last, ~a, &(add i64 %k7[0], ~w[7]))
+	%k8: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 8
+	@sha512.round(~a, ~b, ~c, ~d, ~e, ~f, ~g, ~last, &(add i64 %k8[0], ~w[8]))
+	%k9: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 9
+	@sha512.round(~last, ~a, ~b, ~c, ~d, ~e, ~f, ~g, &(add i64 %k9[0], ~w[9]))
+	%k10: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 10
+	@sha512.round(~g, ~last, ~a, ~b, ~c, ~d, ~e, ~f, &(add i64 %k10[0], ~w[10]))
+	%k11: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 11
+	@sha512.round(~f, ~g, ~last, ~a, ~b, ~c, ~d, ~e, &(add i64 %k11[0], ~w[11]))
+	%k12: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 12
+	@sha512.round(~e, ~f, ~g, ~last, ~a, ~b, ~c, ~d, &(add i64 %k12[0], ~w[12]))
+	%k13: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 13
+	@sha512.round(~d, ~e, ~f, ~g, ~last, ~a, ~b, ~c, &(add i64 %k13[0], ~w[13]))
+	%k14: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 14
+	@sha512.round(~c, ~d, ~e, ~f, ~g, ~last, ~a, ~b, &(add i64 %k14[0], ~w[14]))
+	%k15: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 15
+	@sha512.round(~b, ~c, ~d, ~e, ~f, ~g, ~last, ~a, &(add i64 %k15[0], ~w[15]))
+	; Advance sixteen rounds at a time so both the state and schedule indices wrap.
+	&while icmp ult i64 ~i, 80 {
+		~w[0] = @sha512.expand(~w[0], ~w[1], ~w[9], ~w[14])
+		%k16: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 0)
+		@sha512.round(~a, ~b, ~c, ~d, ~e, ~f, ~g, ~last, &(add i64 %k16[0], ~w[0]))
+		~w[1] = @sha512.expand(~w[1], ~w[2], ~w[10], ~w[15])
+		%k17: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 1)
+		@sha512.round(~last, ~a, ~b, ~c, ~d, ~e, ~f, ~g, &(add i64 %k17[0], ~w[1]))
+		~w[2] = @sha512.expand(~w[2], ~w[3], ~w[11], ~w[0])
+		%k18: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 2)
+		@sha512.round(~g, ~last, ~a, ~b, ~c, ~d, ~e, ~f, &(add i64 %k18[0], ~w[2]))
+		~w[3] = @sha512.expand(~w[3], ~w[4], ~w[12], ~w[1])
+		%k19: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 3)
+		@sha512.round(~f, ~g, ~last, ~a, ~b, ~c, ~d, ~e, &(add i64 %k19[0], ~w[3]))
+		~w[4] = @sha512.expand(~w[4], ~w[5], ~w[13], ~w[2])
+		%k20: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 4)
+		@sha512.round(~e, ~f, ~g, ~last, ~a, ~b, ~c, ~d, &(add i64 %k20[0], ~w[4]))
+		~w[5] = @sha512.expand(~w[5], ~w[6], ~w[14], ~w[3])
+		%k21: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 5)
+		@sha512.round(~d, ~e, ~f, ~g, ~last, ~a, ~b, ~c, &(add i64 %k21[0], ~w[5]))
+		~w[6] = @sha512.expand(~w[6], ~w[7], ~w[15], ~w[4])
+		%k22: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 6)
+		@sha512.round(~c, ~d, ~e, ~f, ~g, ~last, ~a, ~b, &(add i64 %k22[0], ~w[6]))
+		~w[7] = @sha512.expand(~w[7], ~w[8], ~w[0], ~w[5])
+		%k23: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 7)
+		@sha512.round(~b, ~c, ~d, ~e, ~f, ~g, ~last, ~a, &(add i64 %k23[0], ~w[7]))
+		~w[8] = @sha512.expand(~w[8], ~w[9], ~w[1], ~w[6])
+		%k24: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 8)
+		@sha512.round(~a, ~b, ~c, ~d, ~e, ~f, ~g, ~last, &(add i64 %k24[0], ~w[8]))
+		~w[9] = @sha512.expand(~w[9], ~w[10], ~w[2], ~w[7])
+		%k25: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 9)
+		@sha512.round(~last, ~a, ~b, ~c, ~d, ~e, ~f, ~g, &(add i64 %k25[0], ~w[9]))
+		~w[10] = @sha512.expand(~w[10], ~w[11], ~w[3], ~w[8])
+		%k26: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 10)
+		@sha512.round(~g, ~last, ~a, ~b, ~c, ~d, ~e, ~f, &(add i64 %k26[0], ~w[10]))
+		~w[11] = @sha512.expand(~w[11], ~w[12], ~w[4], ~w[9])
+		%k27: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 11)
+		@sha512.round(~f, ~g, ~last, ~a, ~b, ~c, ~d, ~e, &(add i64 %k27[0], ~w[11]))
+		~w[12] = @sha512.expand(~w[12], ~w[13], ~w[5], ~w[10])
+		%k28: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 12)
+		@sha512.round(~e, ~f, ~g, ~last, ~a, ~b, ~c, ~d, &(add i64 %k28[0], ~w[12]))
+		~w[13] = @sha512.expand(~w[13], ~w[14], ~w[6], ~w[11])
+		%k29: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 13)
+		@sha512.round(~d, ~e, ~f, ~g, ~last, ~a, ~b, ~c, &(add i64 %k29[0], ~w[13]))
+		~w[14] = @sha512.expand(~w[14], ~w[15], ~w[7], ~w[12])
+		%k30: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 14)
+		@sha512.round(~c, ~d, ~e, ~f, ~g, ~last, ~a, ~b, &(add i64 %k30[0], ~w[14]))
+		~w[15] = @sha512.expand(~w[15], ~w[0], ~w[8], ~w[13])
+		%k31: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 15)
+		@sha512.round(~b, ~c, ~d, ~e, ~f, ~g, ~last, ~a, &(add i64 %k31[0], ~w[15]))
+		~i = add i64 ~i, 16
+	}
+	~h[0] = add i64 ~h[0], ~a
+	~h[1] = add i64 ~h[1], ~b
+	~h[2] = add i64 ~h[2], ~c
+	~h[3] = add i64 ~h[3], ~d
+	~h[4] = add i64 ~h[4], ~e
+	~h[5] = add i64 ~h[5], ~f
+	~h[6] = add i64 ~h[6], ~g
+	~h[7] = add i64 ~h[7], ~last
+	ret void
+}
