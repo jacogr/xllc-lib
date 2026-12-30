@@ -11,20 +11,7 @@
 &import "ed25519point.xlls" { %Ed25519.Point, @ed25519.point.add }
 &include "ed25519digits.xlls"
 
-; Choose one implementation from the compilation target. Explicit overrides
-; also work with opaque triples. Scalar takes precedence if both are set.
-&cfg(define = "xllc_ed25519_scalar") &include "ed25519projective.xlls"
-&cfg(define != "xllc_ed25519_scalar") {
-	&cfg(define = "xllc_ed25519_vector") &include "ed25519packed.xlls"
-	&cfg(define != "xllc_ed25519_vector") {
-		&cfg(arch = "x86_64") &include "ed25519packed.xlls"
-		&cfg(arch = "aarch64") {
-			&cfg(os = "darwin") &include "ed25519packed.xlls"
-			&cfg(os = "linux") &include "ed25519projective.xlls"
-		}
-		&cfg(arch = "wasm32") &include "ed25519projective.xlls"
-	}
-}
+&include "ed25519target.xlls"
 
 ; Width 5 or 8. An extra digit retains a carry out of bit 255.
 define private %Ed25519.Digits @ed25519.naf(&const [32 x i8] ~scalar, i64 %width) {
