@@ -3,7 +3,12 @@
 
 ; Compute 64-bit FNV-1a modulo 2^64 over exactly len bytes.
 define i64 @fnv1a64(ptr(&const i8) %data, i64 %len) {
-	~hash: i64 = 14695981039346656037
+	&ret @fnv1a64.feed(14695981039346656037, %data, %len)
+}
+
+; Continue from a prior basis without importing the streaming interface.
+define internal i64 @fnv1a64.feed(i64 %basis, ptr(&const i8) %data, i64 %len) {
+	~hash = %basis
 	~i: i64 = 0
 	; Empty ranges retain the offset basis. Each byte contributes unsigned bits.
 	&while icmp ult i64 ~i, %len {

@@ -1,0 +1,24 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../slice.xlls" { %Slice, %Bytes }
+
+; Initialize before feeding any spans. An empty update adds no bytes.
+%Digest = &trait {
+	void @init(&ref(invalidate) Self),
+	void @update(&ref(invalidate) Self, %Bytes),
+	&borrowed %Bytes @finish(&ref(invalidate) Self)
+}
+
+; Hash the concatenation without allocating a contiguous message.
+; The returned bytes borrow state until the next init, update or finish.
+define<D: %Digest> &borrowed(~state) %Bytes @digest.parts(&ref(invalidate) D ~state, %Slice(&const %Bytes) %parts) {
+	~state.init()
+	~i: i64 = 0
+	; Empty spans may occur anywhere, including after a full final block.
+	&while icmp ult i64 ~i, %parts/len {
+		~state.update(%parts/data[~i])
+		~i = add i64 ~i, 1
+	}
+	&ret ~state.finish()
+}

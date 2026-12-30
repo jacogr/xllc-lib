@@ -3,7 +3,9 @@
 ; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
 
 ; Gray Paper v0.8.1 notation.tex, cryptography. RFC 7693 sections 2 and 3.
-&import "../slice.xlls" { %Bytes }
+&import "digest.xlls" { %Digest }
+&import "../slice.xlls" { %Bytes, @slice.from }
+&import <llvm:memory> { @llvm.memcpy.p0.p0.i64 }
 &import "../endian.xlls" { @load.le64, @store.le64 }
 
 ; The fixed scalar schedule also covers targets without native four-lane vectors.
@@ -174,36 +176,97 @@ define private void @blake2b.compress(&ref [8 x i64] ~h, &const [8 x i64] ~iv,
 	ret void
 }
 
-; Borrow the message and fill the caller's separate 32-byte digest.
-define void @blake2b.256(%Bytes %input, &ref [32 x i8] ~out) {
+; Only complete non-final blocks contribute to count. The pending block
+; may contain all 128 bytes until a later nonempty span proves it non-final.
+%Blake2b256 = &struct { h: [8 x i64], block: [128 x i8], used: i64, count: i64 }
+
+&impl %Digest for %Blake2b256 { init = @blake2b.init, update = @blake2b.update, finish = @blake2b.finish }
+
+; The initialization vector also supplies the second half of every round.
+define private [8 x i64] @blake2b.iv() {
 	~iv: [8 x i64] = [
 		i64 u0x6A09E667F3BCC908, i64 u0xBB67AE8584CAA73B, i64 u0x3C6EF372FE94F82B, i64 u0xA54FF53A5F1D36F1,
 		i64 u0x510E527FADE682D1, i64 u0x9B05688C2B3E6C1F, i64 u0x1F83D9ABFB41BD6B, i64 u0x5BE0CD19137E2179
 	]
-	~h: [8 x i64] = ~iv
-	; Digest length 32, no key, fanout and depth one.
-	~h[0] = xor i64 ~h[0], u0x01010020
-	~used: i64 = 0
-	; Keep the last full block for finalization at exact multiples of 128.
-	&while icmp ugt i64 &(sub i64 %input/len, ~used), 128 {
-		%end = add i64 ~used, 128
-		@blake2b.compress(~h, ~iv, &addr(%input/data[~used]), %end, false)
-		~used = %end
-	}
-	~tail: [128 x i8] = zeroinitializer
+	&ret ~iv
+}
+
+; Configure the digest length at initialization, before hashing any bytes.
+define void @blake2b.init(&ref(invalidate) %Blake2b256 ~state) {
+	~state/h = @blake2b.iv()
+	~state/h[0] = xor i64 ~state/h[0], u0x01010020
+	~state/used = 0
+	~state/count = 0
+	&ret
+}
+
+; The sum of all input lengths must fit in an unsigned 64-bit byte count.
+define void @blake2b.update(&ref(invalidate) %Blake2b256 ~state, %Bytes %part) {
+	~iv = @blake2b.iv()
 	~i: i64 = 0
-	; Empty input compresses a single all-zero block with count zero.
-	&while icmp ult i64 ~used, %input/len {
-		~tail[~i] = %input/data[~used]
-		~used = add i64 ~used, 1
+	; An empty update must leave even a full pending block intact.
+	&while icmp ult i64 ~i, %part/len {
+		; Another byte proves the buffered block cannot be the last.
+		&if icmp eq i64 ~state/used, 128 {
+			~state/count = add i64 ~state/count, 128
+			@blake2b.compress(~state/h, ~iv, &addr(~state/block[0]), ~state/count, false)
+			~state/used = 0
+		}
+		%left = sub i64 %part/len, ~i
+		; Read complete non-final blocks directly from the input.
+		&if and i1 &(icmp eq i64 ~state/used, 0), &(icmp ugt i64 %left, 128) {
+			~state/count = add i64 ~state/count, 128
+			@blake2b.compress(~state/h, ~iv, &addr(%part/data[~i]), ~state/count, false)
+			~i = add i64 ~i, 128
+		} &else {
+			%room = sub i64 128, ~state/used
+			%n = select i1 &(icmp ult i64 %left, %room), i64 %left, i64 %room
+			@llvm.memcpy.p0.p0.i64(&addr(~state/block[~state/used]), &addr(%part/data[~i]), %n, false)
+			~state/used = add i64 ~state/used, %n
+			~i = add i64 ~i, %n
+		}
+	}
+	&ret
+}
+
+; Pad only the unused tail. An empty message compresses one zero block.
+define private void @blake2b.end(&ref %Blake2b256 ~state) {
+	~iv = @blake2b.iv()
+	~i = ~state/used
+	; A full last block needs no padding or additional compression.
+	&while icmp ult i64 ~i, 128 {
+		~state/block[~i] = 0
 		~i = add i64 ~i, 1
 	}
-	@blake2b.compress(~h, ~iv, &addr(~tail[0]), %input/len, true)
-	~i = 0
-	; Emit the four low words in message byte order.
+	%count = add i64 ~state/count, ~state/used
+	@blake2b.compress(~state/h, ~iv, &addr(~state/block[0]), %count, true)
+	&ret
+}
+
+; Emit the four low words in message byte order.
+define private void @blake2b.write(&const [8 x i64] ~h, ptr(i8) %out) {
+	~i: i64 = 0
+	; Each word occupies eight consecutive bytes.
 	&while icmp ult i64 ~i, 4 {
-		@store.le64(&addr(~out[&(mul i64 ~i, 8)]), ~h[~i])
+		@store.le64(&addr(%out[&(mul i64 ~i, 8)]), ~h[~i])
 		~i = add i64 ~i, 1
 	}
-	ret void
+	&ret
+}
+
+; The result aliases the state and expires on the next mutation.
+define &borrowed(~state) %Bytes @blake2b.finish(&ref(invalidate) %Blake2b256 ~state) {
+	@blake2b.end(~state)
+	@blake2b.write(~state/h, &addr(~state/block[0]))
+	&ret @slice.from<&const i8>(&addr(~state/block[0]), 32)
+}
+
+; Borrow the message and fill the caller's separate 32-byte digest.
+define void @blake2b.256(%Bytes %input, &ref [32 x i8] ~out) {
+	~state: %Blake2b256
+	@blake2b.init(~state)
+	@blake2b.update(~state, %input)
+	@blake2b.end(~state)
+	@blake2b.write(~state/h, &addr(~out[0]))
+	&ret
 }

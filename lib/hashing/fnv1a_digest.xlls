@@ -1,0 +1,29 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "digest.xlls" { %Digest }
+&include "fnv1a.xlls"
+&import "../slice.xlls" { %Bytes, @slice.from }
+&import "../endian.xlls" { @store.le64 }
+
+; Only the running integer and its little-endian result are retained.
+%Fnv1a64 = &struct { hash: i64, out: [8 x i8] }
+&impl %Digest for %Fnv1a64 { init = @fnv1a.init, update = @fnv1a.update, finish = @fnv1a.finish }
+
+; Begin with the standard 64-bit offset basis.
+define void @fnv1a.init(&ref(invalidate) %Fnv1a64 ~state) {
+	~state/hash = @fnv1a64(null, 0)
+	&ret
+}
+
+; No buffering or padding is required between spans.
+define void @fnv1a.update(&ref(invalidate) %Fnv1a64 ~state, %Bytes %part) {
+	~state/hash = @fnv1a64.feed(~state/hash, %part/data, %part/len)
+	&ret
+}
+
+; Expose the same integer in little-endian order on every host.
+define &borrowed(~state) %Bytes @fnv1a.finish(&ref(invalidate) %Fnv1a64 ~state) {
+	@store.le64(&addr(~state/out[0]), ~state/hash)
+	&ret @slice.from<&const i8>(&addr(~state/out[0]), 8)
+}
