@@ -40,3 +40,8 @@ clang -O3 -DSHA_BITS="$bits" "${extra[@]}" "$src/compare.c" "$out/bridge.o" "$ou
 	echo '~~~'
 	echo
 } | tee "$out/summary.md"
+
+# Trial only. Keep the paired compression variants out of the regular report.
+if [[ $bits == 256 ]]; then
+	python3 -u "$src/trial256.py" | tee "$out/trial.log"
+fi
