@@ -39,3 +39,8 @@ clang -O3 "${extra[@]}" "$src/compare.c" "$out/bridge.o" -ldl -o "$out/compare"
 	echo '~~~'
 	echo
 } | tee "$out/summary.md"
+
+# Measurement only. Inspect the existing Linux ARM binaries before relinking.
+if [[ $(uname -sm) == "Linux aarch64" ]]; then
+	python3 -u "$src/layout.py" "$out" "$out/release/libxllc_bench_fnv1a64.$suffix"
+fi
