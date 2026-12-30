@@ -4,7 +4,9 @@
 
 ; Original Keccak-256. Keccak-f[1600] uses 64-bit lanes indexed by x + 5*y.
 ; https://keccak.team/keccak_specs_summary.html
-&import "../slice.xlls" { %Bytes }
+&import "../slice.xlls" { %Bytes, @slice.from }
+&import "digest.xlls" { %Digest }
+&import <llvm:memory> { @llvm.memcpy.p0.p0.i64, @llvm.memset.p0.i64 }
 &import "../endian.xlls" { @load.le64, @store.le64 }
 &import <llvm:bit> { @llvm.fshl.i64 }
 
@@ -93,32 +95,76 @@ define private void @keccak.absorb(&ref [25 x i64] ~state, ptr(&const i8) %block
 	ret void
 }
 
-; Borrow the message and fill the caller's separate 32-byte digest.
-define void @keccak.256(%Bytes %input, &ref [32 x i8] ~out) {
-	~state: [25 x i64] = zeroinitializer
-	~used: i64 = 0
-	; Exact multiples of the rate need a separate padded block.
-	&while icmp uge i64 &(sub i64 %input/len, ~used), 136 {
-		@keccak.absorb(~state, &addr(%input/data[~used]))
-		~used = add i64 ~used, 136
-	}
-	~tail: [136 x i8] = zeroinitializer
+; Only the pending byte count matters. Original Keccak encodes no length.
+%Keccak256 = &struct { lanes: [25 x i64], block: [136 x i8], used: i64 }
+&impl %Digest for %Keccak256 { init = @keccak.init, update = @keccak.update, finish = @keccak.finish }
+
+; The pending buffer is written before reading, even after state reuse.
+define void @keccak.init(&ref(invalidate) %Keccak256 ~state) {
+	~state/lanes = zeroinitializer
+	~state/used = 0
+	&ret
+}
+
+; Inputs may be unaligned and must be disjoint from the state.
+define void @keccak.update(&ref(invalidate) %Keccak256 ~state, %Bytes %part) {
+	&if icmp eq i64 %part/len, 0 { &ret }
 	~i: i64 = 0
-	; Leave at least one byte for the original Keccak pad10*1 delimiter.
-	&while icmp ult i64 ~used, %input/len {
-		~tail[~i] = %input/data[~used]
-		~used = add i64 ~used, 1
-		~i = add i64 ~i, 1
+	; Complete a block started by an earlier update.
+	&if icmp ne i64 ~state/used, 0 {
+		%room = sub i64 136, ~state/used
+		~i = select i1 &(icmp ult i64 %part/len, %room), i64 %part/len, i64 %room
+		@llvm.memcpy.p0.p0.i64(&addr(~state/block[~state/used]), %part/data, ~i, false)
+		~state/used = add i64 ~state/used, ~i
+		&if icmp ult i64 ~state/used, 136 { &ret }
+		@keccak.absorb(~state/lanes, &addr(~state/block[0]))
+		~state/used = 0
 	}
-	~tail[~i] = 1
-	; When 135 bytes remain, both padding bits occupy the same byte.
-	~tail[135] = or i8 ~tail[135], 128
-	@keccak.absorb(~state, &addr(~tail[0]))
-	~i = 0
-	; The entire digest fits in the first four lanes.
+	; Absorb complete blocks in place, including the last exact block.
+	&while icmp uge i64 &(sub i64 %part/len, ~i), 136 {
+		@keccak.absorb(~state/lanes, &addr(%part/data[~i]))
+		~i = add i64 ~i, 136
+	}
+	; Copy the suffix before the caller reuses the input.
+	&if icmp ult i64 ~i, %part/len {
+		~state/used = sub i64 %part/len, ~i
+		@llvm.memcpy.p0.p0.i64(&addr(~state/block[0]), &addr(%part/data[~i]), ~state/used, false)
+	}
+	&ret
+}
+
+; Always absorb one padded block. A 135-byte suffix ends with 0x81.
+define private void @keccak.pad(&ref %Keccak256 ~state) {
+	@llvm.memset.p0.i64(&addr(~state/block[~state/used]), 0, &(sub i64 136, ~state/used), false)
+	~state/block[~state/used] = 1
+	~state/block[135] = or i8 ~state/block[135], 128
+	@keccak.absorb(~state/lanes, &addr(~state/block[0]))
+	&ret
+}
+
+; The entire digest fits in the first four lanes.
+define private void @keccak.write(&const [25 x i64] ~lanes, ptr(i8) %out) {
+	~i: i64 = 0
 	&while icmp ult i64 ~i, 4 {
-		@store.le64(&addr(~out[&(mul i64 ~i, 8)]), ~state[~i])
+		@store.le64(&addr(%out[&(mul i64 ~i, 8)]), ~lanes[~i])
 		~i = add i64 ~i, 1
 	}
-	ret void
+	&ret
+}
+
+; Finish once. Borrow the first 32 scratch bytes until the next mutation.
+define &borrowed(~state) %Bytes @keccak.finish(&ref(invalidate) %Keccak256 ~state) {
+	@keccak.pad(~state)
+	@keccak.write(~state/lanes, &addr(~state/block[0]))
+	&ret @slice.from<&const i8>(&addr(~state/block[0]), 32)
+}
+
+; Borrow the message and write directly to the caller's separate output.
+define void @keccak.256(%Bytes %input, &ref [32 x i8] ~out) {
+	~state: %Keccak256
+	@keccak.init(~state)
+	@keccak.update(~state, %input)
+	@keccak.pad(~state)
+	@keccak.write(~state/lanes, &addr(~out[0]))
+	&ret
 }

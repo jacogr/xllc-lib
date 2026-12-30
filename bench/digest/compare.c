@@ -12,7 +12,10 @@
 typedef unsigned char Byte;
 typedef bool Hash(const Byte *, size_t, size_t, size_t, Byte *);
 extern Hash xllc_direct, xllc_stream;
-#if SHA_BITS == 256
+#if defined(KECCAK)
+extern Hash keccak_direct, keccak_stream;
+#define ALGORITHM "KECCAK-256"
+#elif SHA_BITS == 256
 extern Hash rust256_direct, rust256_stream;
 #define ALGORITHM "SHA256"
 #elif SHA_BITS == 512
@@ -21,7 +24,12 @@ extern Hash rust512_direct, rust512_stream, xllc_parts;
 #else
 #error "Unsupported benchmark digest"
 #endif
+#if defined(KECCAK)
+// One padding block at every length, even when the last byte holds both bits.
+enum { OUTPUT = 32, BLOCK = 136, LENGTH = 0 };
+#else
 enum { OUTPUT = SHA_BITS / 8, BLOCK = 2 * OUTPUT, LENGTH = BLOCK / 8 };
+#endif
 static EVP_MD *algorithm;
 
 static bool openssl_direct(const Byte *p, size_t n, size_t a, size_t b, Byte *out) {
@@ -50,7 +58,9 @@ static uint64_t nanos(void) {
 }
 
 static Hash *const hashes[] = {
-#if SHA_BITS == 256
+#if defined(KECCAK)
+	xllc_direct, keccak_direct, openssl_direct, xllc_stream, keccak_stream, openssl_stream
+#elif SHA_BITS == 256
 	xllc_direct, rust256_direct, openssl_direct, xllc_stream, rust256_stream, openssl_stream
 #else
 	xllc_direct, rust512_direct, openssl_direct, xllc_stream, rust512_stream, openssl_stream, xllc_parts

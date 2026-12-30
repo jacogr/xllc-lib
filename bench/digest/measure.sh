@@ -3,10 +3,14 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
 set -eo pipefail
-bits=$1
-case "$bits" in 256|512) ;; *) exit 1 ;; esac
-out=build/bench/sha$bits
-src=bench/sha2
+name=$1
+case "$name" in
+	sha256|sha512) algorithm="-DSHA_BITS=${name#sha}"; reference="sha2 0.11.3" ;;
+	keccak) algorithm="-DKECCAK"; reference="sha3 0.10.9" ;;
+	*) exit 1 ;;
+esac
+out=build/bench/$name
+src=bench/digest
 mkdir -p "$out"
 export PATH="$LLVM_BIN:$PATH"
 opts=()
@@ -15,6 +19,7 @@ unset CARGO_ENCODED_RUSTFLAGS
 export RUSTFLAGS=""
 if [[ $(uname -s) == Darwin ]]; then
 	prefix=$(brew --prefix openssl@3)
+	export PATH="$prefix/bin:$PATH"
 	extra+=(-I"$prefix/include" -L"$prefix/lib" -isysroot "$SDKROOT" -framework Security -framework CoreFoundation)
 	cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m)
 else
@@ -26,17 +31,17 @@ else
 	fi
 fi
 cargo build --manifest-path "$src/Cargo.toml" --target-dir "$out" --release --locked
-"$XLLC" build --no-config "$src/sha$bits.xlls" -I "llvm=$LLVM_BINDINGS_DIR" -O3 "${opts[@]}" -o "$out/bridge.o"
-"$XLLC" build --no-config "lib/hashing/sha$bits.xlls" -I "llvm=$LLVM_BINDINGS_DIR" -O3 "${opts[@]}" -o "$out/sha$bits.o"
-clang -O3 -DSHA_BITS="$bits" "${extra[@]}" "$src/compare.c" "$out/bridge.o" "$out/release/libxllc_bench_sha2.a" -lcrypto -ldl -lpthread -lm -o "$out/compare"
+"$XLLC" build --no-config "$src/$name.xlls" -I "llvm=$LLVM_BINDINGS_DIR" -O3 "${opts[@]}" -o "$out/bridge.o"
+"$XLLC" build --no-config "lib/hashing/$name.xlls" -I "llvm=$LLVM_BINDINGS_DIR" -O3 "${opts[@]}" -o "$out/$name.o"
+clang -O3 "$algorithm" "${extra[@]}" "$src/compare.c" "$out/bridge.o" "$out/release/libxllc_bench_digest.a" -lcrypto -ldl -lpthread -lm -o "$out/compare"
 {
-	python3 "$src/measure.py" "$out" "$bits"
+	python3 "$src/measure.py" "$out" "$name"
 	echo
 	echo "Host $cpu ($(uname -sm)). $("$XLLC" --version) -O3 ${opts[*]}. $(clang --version | head -1)."
-	echo "$(rustc --version) --release $RUSTFLAGS. RustCrypto sha2 0.11.3."
+	echo "$(rustc --version) --release $RUSTFLAGS. RustCrypto $reference."
 	echo
 	echo '~~~'
-	llvm-size "$out/sha$bits.o" "$out/bridge.o"
+	llvm-size "$out/$name.o" "$out/bridge.o"
 	echo '~~~'
 	echo
 } | tee "$out/summary.md"
