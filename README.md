@@ -379,9 +379,15 @@ On false, discard the token. The reader retains the first `~r/error`
 and original `~r/input/pos`. The `&JsonError` codes identify an unexpected
 byte (`Token`), invalid comment opener (`Comment`), malformed `Literal` or
 `Number`, raw string `Control`, bad `Escape` or `Surrogate`, or invalid
-`Utf8`. Invalid UTF-8 points to the lead byte. Invalid surrogate units
-point to their first hex digit. `UnexpectedEnd` points one past the input
-when more bytes were required. `NoSpace` reports the cursor at failed
+`Utf8`. Invalid UTF-8 points to the lead byte. An isolated low surrogate or a
+complete second unit outside the low-surrogate range points to the first
+hex digit of that unit. If the required second escape is missing, the
+offset identifies the byte where its backslash or `u` was expected.
+For example, the closing quote in `"\uD800"` gives `Surrogate` at byte 7.
+Without that closing quote the reader reports `UnexpectedEnd` at byte 7,
+the input length.
+
+`NoSpace` reports the cursor at failed
 buffer growth and can leave partial scratch contents.
 
 This layer validates individual tokens. The caller checks container
