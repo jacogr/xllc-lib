@@ -3,6 +3,7 @@
 
 &import "../../lib/hashing/digest.xlls" { @digest.parts }
 &import "../../lib/hashing/blake2b.xlls" { %Blake2b256, @blake2b.256 }
+&import "../../lib/hashing/sha256.xlls" { %Sha256, @sha256 }
 &import "../../lib/hashing/sha512.xlls" { %Sha512, @sha512 }
 &import "../../lib/hashing/fnv1a.xlls" { @fnv1a64 }
 &import "../../lib/hashing/fnv1a_digest.xlls" { %Fnv1a64 }
@@ -10,14 +11,17 @@
 &import "../../lib/str.xlls" { @str.equal }
 &import "../../lib/endian.xlls" { @load.le64 }
 
-; Use identical input spans for all three algorithms. The byte arrays
+; Use identical input spans for all algorithms. The byte arrays
 ; holding the one-shot answers are independent of every streaming state.
 define private i1 @splits(%Bytes %input) {
 	~sha: %Sha512
+	~sha256: %Sha256
+	~expected256: [32 x i8]
 	~blake: %Blake2b256
 	~fnv: %Fnv1a64
 	~wide: [64 x i8]
 	~short: [32 x i8]
+	@sha256(%input, ~expected256)
 	@sha512(%input, ~wide)
 	@blake2b.256(%input, ~short)
 	%integer = @fnv1a64(%input/data, %input/len)
@@ -28,6 +32,7 @@ define private i1 @splits(%Bytes %input) {
 	&while icmp ule i64 ~cut, %input/len {
 		~spans[1] = &try(success) @slice.sub(%input, 0, ~cut)
 		~spans[3] = &try(success) @slice.sub(%input, ~cut, &(sub i64 %input/len, ~cut))
+		&try @str.equal(@digest.parts(~sha256, %parts), @slice.from<&const i8>(&addr(~expected256[0]), 32))
 		&try @str.equal(@digest.parts(~sha, %parts), @slice.from<&const i8>(&addr(~wide[0]), 64))
 		&try @str.equal(@digest.parts(~blake, %parts), @slice.from<&const i8>(&addr(~short[0]), 32))
 		%bytes = @digest.parts(~fnv, %parts)
@@ -49,10 +54,11 @@ define private i1 @splits(%Bytes %input) {
 		~data[&(add i64 ~i, 1)] = trunc i64 ~i to i8
 		~i = add i64 ~i, 1
 	}
-	~lengths: [10 x i64] = [i64 111, i64 112, i64 113, i64 127, i64 128, i64 129, i64 255, i64 256, i64 257, i64 385]
+	~lengths: [19 x i64] = [i64 55, i64 56, i64 57, i64 63, i64 64, i64 65, i64 111, i64 112, i64 113, i64 119, i64 120, i64 121,
+		i64 127, i64 128, i64 129, i64 255, i64 256, i64 257, i64 385]
 	~i = 0
 	; Reuse the same input prefix for every split of a given length.
-	&while icmp ult i64 ~i, 10 {
+	&while icmp ult i64 ~i, 19 {
 		&try @splits(@slice.from<&const i8>(&addr(~data[1]), ~lengths[~i]))
 		~i = add i64 ~i, 1
 	}

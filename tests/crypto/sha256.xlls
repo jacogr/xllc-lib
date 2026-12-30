@@ -1,0 +1,48 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/hashing/sha256.xlls" {
+	%Sha256, @sha256.init, @sha256.update, @sha256.finish, @sha256
+}
+&import "../../lib/hashing/digest.xlls" { @digest.parts }
+&import "../../lib/slice.xlls" { %Bytes, %Slice, @slice.from }
+&import "../../lib/str.xlls" { @str.equal }
+
+define private i1 @answer(%Bytes %input, %Bytes %expected) {
+	~out: [32 x i8]
+	@sha256(%input, ~out)
+	&ret @str.equal(@slice.from<&const i8>(&addr(~out[0]), 32), %expected)
+}
+
+&test "SHA-256 empty input and empty span list" {
+	~empty: %Bytes = zeroinitializer
+	~none: %Slice(&const %Bytes) = zeroinitializer
+	~state: %Sha256
+	~expected: %Bytes = &s"\E3\B0\C4\42\98\FC\1C\14\9A\FB\F4\C8\99\6F\B9\24\27\AE\41\E4\64\9B\93\4C\A4\95\99\1B\78\52\B8\55"
+	&try @answer(~empty, ~expected)
+	&try @str.equal(@digest.parts(~state, ~none), ~expected)
+}
+
+; RFC 6234, SHA-256 test cases 1 through 3.
+&test "SHA-256 abc and the 56-byte message requiring a second padding block" {
+	&try @answer(&s"abc", &s"\BA\78\16\BF\8F\01\CF\EA\41\41\40\DE\5D\AE\22\23\B0\03\61\A3\96\17\7A\9C\B4\10\FF\61\F2\00\15\AD")
+	&try @answer(&s"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+		&s"\24\8D\6A\61\D2\06\38\B8\E5\C0\26\93\0C\3E\60\39\A3\3C\E4\59\64\FF\21\67\F6\EC\ED\D4\19\DB\06\C1")
+}
+
+&test "SHA-256 one million a bytes in a thousand updates" {
+	~state: %Sha256
+	~chunk: [1000 x i8]
+	~i: i64 = 0
+	&while icmp ult i64 ~i, 1000 {
+		~chunk[~i] = 97
+		~i = add i64 ~i, 1
+	}
+	@sha256.init(~state)
+	~i = 0
+	&while icmp ult i64 ~i, 1000 {
+		@sha256.update(~state, @slice.from<&const i8>(&addr(~chunk[0]), 1000))
+		~i = add i64 ~i, 1
+	}
+	&try @str.equal(@sha256.finish(~state), &s"\CD\C7\6E\5C\99\14\FB\92\81\A1\C7\E2\84\D7\3E\67\F1\80\9A\48\A4\97\20\0E\04\6D\39\CC\C7\11\2C\D0")
+}
