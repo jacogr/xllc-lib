@@ -1,0 +1,20 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "direct.xlls" { @direct }
+&import <lib:hashing/blake2b> { %Blake2b256 }
+&import <lib:hashing/digest> { @digest.parts }
+&import <lib:slice> { %Bytes, @slice.from }
+&import <llvm:memory> { @llvm.memcpy.p0.p0.i64 }
+
+; Keep a full first block pending across an empty update at 128 and 129.
+define void @stream(ptr(&const i8) %input, i64 %n, &ref [32 x i8] ~out) {
+	%cut = select i1 &(icmp ult i64 %n, 128), i64 &(lshr i64 %n, 1), i64 128
+	~state: %Blake2b256
+	~parts: [3 x %Bytes] = zeroinitializer
+	~parts[0] = @slice.from<&const i8>(%input, %cut)
+	~parts[2] = @slice.from<&const i8>(&addr(%input[%cut]), &(sub i64 %n, %cut))
+	%digest = @digest.parts(~state, @slice.from<&const %Bytes>(&addr(~parts[0]), 3))
+	@llvm.memcpy.p0.p0.i64(&addr(~out[0]), %digest/data, 32, false)
+	&ret
+}

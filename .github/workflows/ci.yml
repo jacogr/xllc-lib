@@ -117,7 +117,19 @@ jobs:
       matrix: *platforms
     env: *toolchain
     steps:
-      - *checkout
+      # The matched one-shot baseline comes from the same repository's history.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install benchmark dependencies
+        run: |
+          if [[ $RUNNER_OS == macOS ]]; then
+            brew install libsodium pkgconf
+          else
+            sudo apt-get update
+            sudo apt-get install -y libsodium-dev pkg-config
+          fi
       - *install
       - *download
       - *tools

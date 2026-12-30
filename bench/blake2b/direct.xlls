@@ -1,0 +1,11 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import <lib:hashing/blake2b> { @blake2b.256 }
+&import <lib:slice> { @slice.from }
+
+; Compile this same bridge against the current and historical library roots.
+define void @direct(ptr(&const i8) %input, i64 %n, &ref [32 x i8] ~out) {
+	@blake2b.256(@slice.from<&const i8>(%input, %n), ~out)
+	&ret
+}

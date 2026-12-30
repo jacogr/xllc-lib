@@ -1023,9 +1023,34 @@ before extraction and check the reported version before testing.
 ## Benchmarks
 
 Run `make bench LLVM_BINDINGS_DIR=path/to/bindings/llvm` with the same
-compiler settings as the LLVM tests, plus Cargo, Python 3 and OpenSSL 3
-development files (Homebrew openssl@3 on Darwin). CI runs the same target
+compiler settings as the LLVM tests. Install Cargo, Python 3, pkg-config
+and the OpenSSL 3 and libsodium development files (Homebrew openssl@3,
+libsodium and pkgconf on Darwin). CI runs the same target
 in independent `Bench` jobs. See [Ed25519 comparisons](lib/crypto/README.md#benchmarks).
+
+### BLAKE2b-256 comparisons
+
+Run `make bench-blake2b LLVM_BINDINGS_DIR=path/to/bindings/llvm` for this
+benchmark alone. The local Git history must include `3069481`. The harness
+builds its one-shot implementation and the working tree with the same
+compiler, then loads both into one process. Linux x86-64 uses x86-64-v3
+for XLLC and Rust. ARM64 uses compiler defaults.
+
+The benchmark uses Ragnaröx’s 19 message prefixes from 0 to 65,536 bytes,
+at offsets 0 and 1 from a 64-byte boundary. Before timing, the direct,
+historical, streaming, blake2b_simd and libsodium paths must all match
+Python hashlib’s unkeyed 32-byte digest. The Rust parameters and libsodium
+dispatch are initialized once. Each call consumes a complete digest.
+The streaming path uses `@digest.parts` and copies the result. It splits
+short messages in half and longer messages at 128 bytes, with an empty
+update between the two spans.
+
+After one warmup, 20 paired rounds rotate all five paths in both directions.
+`build/bench/blake2b/summary.md` reports median ns/hash and medians of
+within-round ratios. Bold competitor ratios mark misses of the strict
+below-1× target before rounding. Timing is informational. Each row of
+`rounds.txt` records size, offset, round, calls and total nanoseconds for
+direct, historical, streaming, blake2b_simd and libsodium in that order.
 
 ## Planned modules
 

@@ -102,8 +102,11 @@ test-crypto-variants: version
 		done; \
 	done
 
-.PHONY: bench bench-ed25519
-bench: bench-ed25519
+.PHONY: bench bench-ed25519 bench-blake2b
+bench: bench-ed25519 bench-blake2b
 
 bench-ed25519: version
 	XLLC="$(XLLC)" LLVM_BINDINGS_DIR="$(LLVM_BINDINGS_DIR)" bash bench/ed25519/measure.sh
+
+bench-blake2b: version
+	XLLC="$(XLLC)" LLVM_BINDINGS_DIR="$(LLVM_BINDINGS_DIR)" bash bench/blake2b/measure.sh
