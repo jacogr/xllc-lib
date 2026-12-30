@@ -100,3 +100,5 @@ jobs:
         run: make test-libc BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc"
       - name: Run endian and cursor tests with only the LLVM root
         run: make test-llvm LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
+      - name: Run JSON reader tests with both binding roots
+        run: make test-json-reader BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc" LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"

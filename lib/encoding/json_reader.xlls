@@ -1,0 +1,449 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../reader.xlls" { %Reader, @reader.from, @reader.empty }
+&import "../str.xlls" { %Str, @str.slice }
+&import "../buffer.xlls" { %Buffer, @buffer.append, @buffer.append_byte, @buffer.view }
+&import "utf8.xlls" { @utf8.next }
+&import "hex.xlls" { @hex.decode }
+
+&enum JsonKind { End, Object, EndObject, Array, EndArray, Colon, Comma, String, Number, True, False, Null }
+&enum JsonError { Ok, UnexpectedEnd, Token, Comment, Utf8, Control, Escape, Surrogate, Literal, Number, NoSpace }
+
+; The input position is the original byte offset, including on failure.
+%JsonReader = &struct { input: %Reader, comments: i1, error: i32 }
+%JsonToken = &struct { kind: i32, start: i64, text: %Str, decoded: i1 }
+
+define %JsonReader @json.reader(%Str %source) {
+	~r: %JsonReader = zeroinitializer
+	~r/input = @reader.from(%source)
+	&ret ~r
+}
+
+define %JsonReader @json.reader.jsonc(%Str %source) {
+	~r: %JsonReader = @json.reader(%source)
+	~r/comments = true
+	&ret ~r
+}
+
+define private i1 @jr.fail(&ref %JsonReader ~r, i32 %error) {
+	~r/error = %error
+	&ret false
+}
+
+; Zero is outside the token alphabet. Check the cursor for actual EOF.
+define private i8 @jr.peek(%JsonReader %r) {
+	&if @reader.empty(%r/input) { &ret 0 }
+	&ret %r/input/bytes/data[%r/input/pos]
+}
+
+define private i1 @jr.take(&ref %JsonReader ~r, i8 %byte) {
+	&try icmp eq i8 &(@jr.peek(~r)), %byte
+	~r/input/pos = add i64 ~r/input/pos, 1
+	&ret true
+}
+
+define private i1 @jr.space(i8 %c) {
+	&if icmp eq i8 %c, 32 { &ret true }
+	&if icmp eq i8 %c, 9 { &ret true }
+	&if icmp eq i8 %c, 10 { &ret true }
+	&ret icmp eq i8 %c, 13
+}
+
+; Validate non-ASCII in comments as well as strings.
+define private i1 @jr.advance(&ref %JsonReader ~r) {
+	~pos: i64 = ~r/input/pos
+	&if !@utf8.next(~r/input/bytes/data, ~r/input/bytes/len, ~pos) {
+		&if icmp eq i64 ~pos, ~r/input/bytes/len {
+			; A valid lead (C2 through F4) ran out of continuation bytes.
+			%lead = @jr.peek(~r)
+			&if and i1 &(icmp uge i8 %lead, 194), &(icmp ule i8 %lead, 244) {
+				~r/input/pos = ~pos
+				&ret @jr.fail(~r, &JsonError::UnexpectedEnd)
+			}
+		}
+		&ret @jr.fail(~r, &JsonError::Utf8)
+	}
+	~r/input/pos = ~pos
+	&ret true
+}
+
+define private i1 @jr.skip(&ref %JsonReader ~r) {
+	&while true {
+		&if @jr.space(@jr.peek(~r)) {
+			~r/input/pos = add i64 ~r/input/pos, 1
+			&continue
+		}
+		&if !~r/comments { &ret true }
+		&if !@jr.take(~r, '/') { &ret true }
+		&if @jr.take(~r, '/') {
+			&while !@reader.empty(~r/input) {
+				&if @jr.take(~r, 10) { &break }
+				&if @jr.take(~r, 13) { &break }
+				&try @jr.advance(~r)
+			}
+			&continue
+		}
+		&if @reader.empty(~r/input) { &ret @jr.fail(~r, &JsonError::UnexpectedEnd) }
+		&if !@jr.take(~r, '*') { &ret @jr.fail(~r, &JsonError::Comment) }
+		&while true {
+			&if @reader.empty(~r/input) { &ret @jr.fail(~r, &JsonError::UnexpectedEnd) }
+			&if @jr.take(~r, '*') {
+				&if @jr.take(~r, '/') { &break }
+			} &else {
+				&try @jr.advance(~r)
+			}
+		}
+	}
+	&ret true
+}
+
+define private i1 @jr.digit(i8 %c) {
+	&ret icmp ult i8 &(sub i8 %c, '0'), 10
+}
+
+define private i1 @jr.digits(&ref %JsonReader ~r) {
+	&if @reader.empty(~r/input) { &ret @jr.fail(~r, &JsonError::UnexpectedEnd) }
+	&if !@jr.digit(@jr.peek(~r)) { &ret @jr.fail(~r, &JsonError::Number) }
+	&while @jr.digit(@jr.peek(~r)) {
+		~r/input/pos = add i64 ~r/input/pos, 1
+	}
+	&ret true
+}
+
+define private i1 @jr.number(&ref %JsonReader ~r) {
+	@jr.take(~r, '-')
+	&if !@jr.take(~r, '0') { &try @jr.digits(~r) }
+	&if @jr.take(~r, '.') { &try @jr.digits(~r) }
+	&if icmp eq i8 &(or i8 &(@jr.peek(~r)), 32), 'e' {
+		~r/input/pos = add i64 ~r/input/pos, 1
+		&if !@jr.take(~r, '+') { @jr.take(~r, '-') }
+		&try @jr.digits(~r)
+	}
+	&ret true
+}
+
+define private i1 @jr.literal(&ref %JsonReader ~r, %Str %word) {
+	~i: i64 = 0
+	&while icmp ult i64 ~i, %word/len {
+		&if @reader.empty(~r/input) { &ret @jr.fail(~r, &JsonError::UnexpectedEnd) }
+		&if !@jr.take(~r, %word/data[~i]) { &ret @jr.fail(~r, &JsonError::Literal) }
+		~i = add i64 ~i, 1
+	}
+	&ret true
+}
+
+define private i1 @jr.unit(&ref %JsonReader ~r, &ref i32 ~unit) {
+	~unit = 0
+	~n: i32 = 4
+	&while icmp ne i32 ~n, 0 {
+		&if @reader.empty(~r/input) { &ret @jr.fail(~r, &JsonError::UnexpectedEnd) }
+		%hex = @hex.decode(@jr.peek(~r))
+		&if icmp eq i8 %hex, -1 { &ret @jr.fail(~r, &JsonError::Escape) }
+		~unit = or i32 &(shl i32 ~unit, 4), &(zext i8 %hex to i32)
+		~r/input/pos = add i64 ~r/input/pos, 1
+		~n = sub i32 ~n, 1
+	}
+	&ret true
+}
+
+define private i1 @jr.unicode(&ref %JsonReader ~r, &ref i32 ~scalar) {
+	%at = ~r/input/pos
+	&try @jr.unit(~r, ~scalar)
+	%high = sub i32 ~scalar, 55296
+	&if icmp uge i32 %high, 2048 { &ret true }
+	&if icmp uge i32 %high, 1024 {
+		~r/input/pos = %at
+		&ret @jr.fail(~r, &JsonError::Surrogate)
+	}
+	; A high surrogate requires an immediately adjacent low escape.
+	&if @reader.empty(~r/input) { &ret @jr.fail(~r, &JsonError::UnexpectedEnd) }
+	&if !@jr.take(~r, '\5C') { &ret @jr.fail(~r, &JsonError::Surrogate) }
+	&if @reader.empty(~r/input) { &ret @jr.fail(~r, &JsonError::UnexpectedEnd) }
+	&if !@jr.take(~r, 'u') { &ret @jr.fail(~r, &JsonError::Surrogate) }
+	%second = ~r/input/pos
+	&try @jr.unit(~r, ~scalar)
+	%low = sub i32 ~scalar, 56320
+	&if icmp uge i32 %low, 1024 {
+		~r/input/pos = %second
+		&ret @jr.fail(~r, &JsonError::Surrogate)
+	}
+	~scalar = add i32 65536, &(or i32 &(shl i32 %high, 10), %low)
+	&ret true
+}
+
+; The decoder supplies only Unicode scalar values.
+define private i1 @jr.encode(&ref(invalidate) %Buffer ~out, i32 %cp) {
+	&if icmp ult i32 %cp, 128 {
+		&ret @buffer.append_byte(~out, &(trunc i32 %cp to i8))
+	}
+	~shift: i32 = 6
+	~lead: i8 = 192
+	&if icmp uge i32 %cp, 65536 {
+		~shift = 18
+		~lead = 240
+	} &else &if icmp uge i32 %cp, 2048 {
+		~shift = 12
+		~lead = 224
+	}
+	%top = lshr i32 %cp, ~shift
+	&try @buffer.append_byte(~out, &(or i8 ~lead, &(trunc i32 %top to i8)))
+	&while icmp ne i32 ~shift, 0 {
+		~shift = sub i32 ~shift, 6
+		%bits = lshr i32 %cp, ~shift
+		%low = and i8 &(trunc i32 %bits to i8), 63
+		&try @buffer.append_byte(~out, &(or i8 %low, 128))
+	}
+	&ret true
+}
+
+define private i32 @jr.simple(i8 %c) {
+	&if icmp eq i8 %c, '"' { &ret 34 }
+	&if icmp eq i8 %c, '\5C' { &ret 92 }
+	&if icmp eq i8 %c, '/' { &ret 47 }
+	&if icmp eq i8 %c, 'b' { &ret 8 }
+	&if icmp eq i8 %c, 'f' { &ret 12 }
+	&if icmp eq i8 %c, 'n' { &ret 10 }
+	&if icmp eq i8 %c, 'r' { &ret 13 }
+	&if icmp eq i8 %c, 't' { &ret 9 }
+	&ret -1
+}
+
+define private i1 @jr.escape(&ref %JsonReader ~r, &ref(invalidate) %Buffer ~out) {
+	&if @reader.empty(~r/input) { &ret @jr.fail(~r, &JsonError::UnexpectedEnd) }
+	~cp: i32 = 0
+	&if @jr.take(~r, 'u') {
+		&try @jr.unicode(~r, ~cp)
+	} &else {
+		~cp = @jr.simple(@jr.peek(~r))
+		&if icmp eq i32 ~cp, -1 { &ret @jr.fail(~r, &JsonError::Escape) }
+		~r/input/pos = add i64 ~r/input/pos, 1
+	}
+	&if !@jr.encode(~out, ~cp) { &ret @jr.fail(~r, &JsonError::NoSpace) }
+	&ret true
+}
+
+; Copy runs only once an escape makes a contiguous input view impossible.
+define private i1 @jr.string(&ref %JsonReader ~r, &ref(invalidate) %Buffer ~out, &ref %JsonToken ~token) {
+	~token/kind = &JsonKind::String
+	~r/input/pos = add i64 ~r/input/pos, 1
+	~start: i64 = ~r/input/pos
+	&while !@reader.empty(~r/input) {
+		%c = @jr.peek(~r)
+		&if icmp ult i8 %c, 32 { &ret @jr.fail(~r, &JsonError::Control) }
+		%quote = icmp eq i8 %c, '"'
+		&if and i1 &(icmp ne i8 %c, '\5C'), &(icmp ne i8 %c, '"') {
+			&try @jr.advance(~r)
+			&continue
+		}
+		%run = @str.slice(~r/input/bytes, ~start, ~r/input/pos)
+		&if !~token/decoded {
+			&if %quote {
+				~token/text = %run
+				~r/input/pos = add i64 ~r/input/pos, 1
+				&ret true
+			}
+			~token/decoded = true
+			~out/len = 0
+		}
+		&if !@buffer.append(~out, %run) { &ret @jr.fail(~r, &JsonError::NoSpace) }
+		~r/input/pos = add i64 ~r/input/pos, 1
+		&if %quote {
+			~token/text = @buffer.view(~out)
+			&ret true
+		}
+		&try @jr.escape(~r, ~out)
+		~start = ~r/input/pos
+	}
+	&ret @jr.fail(~r, &JsonError::UnexpectedEnd)
+}
+
+define private i32 @jr.punctuation(i8 %c) {
+	&if icmp eq i8 %c, '{' { &ret &JsonKind::Object }
+	&if icmp eq i8 %c, '}' { &ret &JsonKind::EndObject }
+	&if icmp eq i8 %c, '[' { &ret &JsonKind::Array }
+	&if icmp eq i8 %c, ']' { &ret &JsonKind::EndArray }
+	&if icmp eq i8 %c, ':' { &ret &JsonKind::Colon }
+	&if icmp eq i8 %c, ',' { &ret &JsonKind::Comma }
+	&ret &JsonKind::End
+}
+
+; Reject a malformed scalar as one token, including leading zeroes.
+define private i1 @jr.boundary(%JsonReader %r) {
+	&if @reader.empty(%r/input) { &ret true }
+	%c = @jr.peek(%r)
+	&if @jr.space(%c) { &ret true }
+	&if icmp eq i8 %c, '/' { &ret %r/comments }
+	&if icmp eq i8 %c, ',' { &ret true }
+	&if icmp eq i8 %c, ']' { &ret true }
+	&ret icmp eq i8 %c, '}'
+}
+
+; One token per call. End is a successful token. Errors are sticky.
+define i1 @json.next(&ref %JsonReader ~r, &ref(invalidate) %Buffer ~scratch, &ref %JsonToken ~token) {
+	&try icmp eq i32 ~r/error, &JsonError::Ok
+	&try @jr.skip(~r)
+	~token = zeroinitializer
+	~token/start = ~r/input/pos
+	&if @reader.empty(~r/input) { &ret true }
+	%c = @jr.peek(~r)
+	&if icmp eq i8 %c, '"' { &ret @jr.string(~r, ~scratch, ~token) }
+	~token/kind = @jr.punctuation(%c)
+	&if icmp ne i32 ~token/kind, &JsonKind::End {
+		~r/input/pos = add i64 ~r/input/pos, 1
+	} &else {
+		~error: i32 = &JsonError::Literal
+		&if icmp eq i8 %c, 't' {
+			~token/kind = &JsonKind::True
+			&try @jr.literal(~r, &s"true")
+		} &else &if icmp eq i8 %c, 'f' {
+			~token/kind = &JsonKind::False
+			&try @jr.literal(~r, &s"false")
+		} &else &if icmp eq i8 %c, 'n' {
+			~token/kind = &JsonKind::Null
+			&try @jr.literal(~r, &s"null")
+		} &else {
+			&if icmp ne i8 %c, '-' {
+				&if !@jr.digit(%c) { &ret @jr.fail(~r, &JsonError::Token) }
+			}
+			~token/kind = &JsonKind::Number
+			~error = &JsonError::Number
+			&try @jr.number(~r)
+		}
+		&if !@jr.boundary(~r) { &ret @jr.fail(~r, ~error) }
+	}
+	~token/text = @str.slice(~r/input/bytes, ~token/start, ~r/input/pos)
+	&ret true
+}
+
+&cfg(test) {
+	&import "../buffer.xlls" { @buffer.reset }
+	&import "../str.xlls" { @str.equal }
+
+	define private i1 @jr.reject(%Str %source, i32 %error, i64 %offset) {
+		~r: %JsonReader = @json.reader(%source)
+		~buf: %Buffer = zeroinitializer
+		&defer @buffer.reset(~buf)
+		~t: %JsonToken
+		&if @json.next(~r, ~buf, ~t) { &ret false }
+		&try icmp eq i32 ~r/error, %error
+		&ret icmp eq i64 ~r/input/pos, %offset
+	}
+}
+
+&test "strict mode rejects comments and JSONC keeps source offsets" {
+	~source: %Str = &s"// x\0D\0A/* y */ \22///*\22"
+	&try @jr.reject(~source, &JsonError::Token, 0)
+	~r: %JsonReader = @json.reader.jsonc(~source)
+	~buf: %Buffer = zeroinitializer
+	&defer @buffer.reset(~buf)
+	~t: %JsonToken
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i64 ~t/start, 14
+	&try icmp eq i32 ~t/kind, &JsonKind::String
+	&try @str.equal(~t/text, &s"///*")
+	&try icmp eq ptr ~t/text/data, &(getelementptr i8, ptr ~source/data, i64 15)
+	&try icmp eq i64 ~buf/cap, 0
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::End
+}
+
+&test "an escaped key survives decoding a value in separate storage" {
+	~r: %JsonReader = @json.reader(&s"\22k\5Cu0065y\22:\22\5Cu0000\5Cu00e9\5Cu20AC\5CuD83D\5CuDE00!\22")
+	~keys: %Buffer = zeroinitializer
+	~values: %Buffer = zeroinitializer
+	&defer @buffer.reset(~keys)
+	&defer @buffer.reset(~values)
+	~key: %JsonToken
+	~value: %JsonToken
+	&try @json.next(~r, ~keys, ~key)
+	&try @json.next(~r, ~values, ~value)
+	&try icmp eq i32 ~value/kind, &JsonKind::Colon
+	&try @json.next(~r, ~values, ~value)
+	&try icmp eq ptr ~value/text/data, ~values/data
+	&try @str.equal(~value/text, &s"\00\C3\A9\E2\82\AC\F0\9F\98\80!")
+	&try @str.equal(~key/text, &s"key")
+}
+
+&test "invalid strings identify controls, escapes, surrogates and UTF-8" {
+	&try @jr.reject(&s"\22\0A", &JsonError::Control, 1)
+	&try @jr.reject(&s"\22\5Cx", &JsonError::Escape, 2)
+	&try @jr.reject(&s"\22\5Cu12G4", &JsonError::Escape, 5)
+	&try @jr.reject(&s"\22\5CuDC00", &JsonError::Surrogate, 3)
+	&try @jr.reject(&s"\22\5CuD800\5Cu0041", &JsonError::Surrogate, 9)
+	&try @jr.reject(&s"\22\C0\80", &JsonError::Utf8, 1)
+	&try @jr.reject(&s"\22\F0\90", &JsonError::UnexpectedEnd, 3)
+	&try @jr.reject(&s"\22\5Cu12", &JsonError::UnexpectedEnd, 5)
+}
+
+&test "numbers retain spelling and literals require a boundary" {
+	~r: %JsonReader = @json.reader(&s"-0.12E+005 true false null")
+	~buf: %Buffer = zeroinitializer
+	&defer @buffer.reset(~buf)
+	~t: %JsonToken
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::Number
+	&try @str.equal(~t/text, &s"-0.12E+005")
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::True
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::False
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::Null
+	&try @jr.reject(&s"01", &JsonError::Number, 1)
+	&try @jr.reject(&s"-.", &JsonError::Number, 1)
+	&try @jr.reject(&s"0.]", &JsonError::Number, 2)
+	&try @jr.reject(&s"1e+", &JsonError::UnexpectedEnd, 3)
+	&try @jr.reject(&s"tr", &JsonError::UnexpectedEnd, 2)
+	&try @jr.reject(&s"nullx", &JsonError::Literal, 4)
+}
+
+&test "all short escapes decode and raw UTF-8 bytes survive" {
+	~r: %JsonReader = @json.reader(&s"\22\C3\A9\5C\22\5C\5C\5C/\5Cb\5Cf\5Cn\5Cr\5Ct\22")
+	~buf: %Buffer = zeroinitializer
+	&defer @buffer.reset(~buf)
+	~t: %JsonToken
+	&try @json.next(~r, ~buf, ~t)
+	&try @str.equal(~t/text, &s"\C3\A9\22\5C/\08\0C\0A\0D\09")
+}
+
+&test "comments cannot splice literals and malformed comments retain their offsets" {
+	~buf: %Buffer = zeroinitializer
+	&defer @buffer.reset(~buf)
+	~t: %JsonToken
+	~r: %JsonReader = @json.reader.jsonc(&s"/* /* */tr/**/ue")
+	&try !@json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~r/error, &JsonError::Literal
+	&try icmp eq i64 ~r/input/pos, 10
+	~r = @json.reader.jsonc(&s"1/*")
+	&try @json.next(~r, ~buf, ~t)
+	&try !@json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~r/error, &JsonError::UnexpectedEnd
+	&try icmp eq i64 ~r/input/pos, 3
+	~r = @json.reader.jsonc(&s"/*x*/ /?")
+	&try !@json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~r/error, &JsonError::Comment
+	&try icmp eq i64 ~r/input/pos, 7
+}
+
+&test "punctuation and comments retain offsets through end of input" {
+	~r: %JsonReader = @json.reader.jsonc(&s"[{},/*a*/0]//tail")
+	~buf: %Buffer = zeroinitializer
+	&defer @buffer.reset(~buf)
+	~t: %JsonToken
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::Array
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::Object
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::EndObject
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::Comma
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i64 ~t/start, 9
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::EndArray
+	&try @json.next(~r, ~buf, ~t)
+	&try icmp eq i32 ~t/kind, &JsonKind::End
+	&try icmp eq i64 ~t/start, 17
+}

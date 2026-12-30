@@ -325,6 +325,70 @@ Keep one owner for the chain. Release nested resources separately.
 `@arena.destroy(~arena)` frees all blocks, invalidates every returned
 address and resets the arena for reuse. Never free individual elements.
 
+## JSON token reader
+
+Use [encoding/json_reader.xlls](lib/encoding/json_reader.xlls) with both
+binding roots. `@json.reader(source)` starts in strict JSON mode.
+`@json.reader.jsonc(source)` also accepts line comments and non-nesting
+block comments between tokens. Both preserve the original byte positions.
+Comment delimiters inside strings are ordinary text.
+
+The following function reads a single JSON string and rejects extra input.
+
+```llvm
+&import "lib/encoding/json_reader.xlls" {
+    %JsonReader, %JsonToken, @json.reader, @json.next,
+    &JsonKind::String, &JsonKind::End
+}
+&import "lib/buffer.xlls" { %Buffer, @buffer.reset }
+&import "lib/str.xlls" { %Str, @str.equal }
+
+define i1 @matches(%Str %source, %Str %expected) {
+    ~r: %JsonReader = @json.reader(%source)
+    ~scratch: %Buffer = zeroinitializer
+    &defer @buffer.reset(~scratch)
+    ~t: %JsonToken
+    &try @json.next(~r, ~scratch, ~t)
+    &try icmp eq i32 ~t/kind, &JsonKind::String
+    &try @str.equal(~t/text, %expected)
+    &try @json.next(~r, ~scratch, ~t)
+    &ret icmp eq i32 ~t/kind, &JsonKind::End
+}
+```
+
+On success, `~t/start` is the zero-based byte offset of the token, including
+the opening quote for strings. `~r/input/pos` points just past it.
+`~t/kind` is an `i32` member of `&JsonKind`.
+
+| Kinds | `~t/text` |
+| --- | --- |
+| `Object`, `EndObject`, `Array`, `EndArray`, `Comma`, `Colon` | One punctuation byte |
+| `True`, `False`, `Null`, `Number` | Original spelling, with no numeric conversion |
+| `String` | UTF-8 bytes without quotes, including any decoded NUL |
+| `End` | Empty view at normal end of input |
+
+Keep the source alive and unchanged. Plain tokens borrow the source.
+For a string with escapes, `~t/decoded` is true and the view borrows the
+caller’s scratch allocation. Initialize scratch to zero and keep it
+separate from the source. Treat a further call with the same buffer,
+mutation or reset as invalidating decoded views. To keep an escaped key
+while reading its value, use different token slots and different buffers.
+Reset each buffer after the last use of its views, including on failure.
+
+On false, discard the token. The reader retains the first `~r/error`
+and original `~r/input/pos`. The `&JsonError` codes identify an unexpected
+byte (`Token`), invalid comment opener (`Comment`), malformed `Literal` or
+`Number`, raw string `Control`, bad `Escape` or `Surrogate`, or invalid
+`Utf8`. Invalid UTF-8 points to the lead byte. Invalid surrogate units
+point to their first hex digit. `UnexpectedEnd` points one past the input
+when more bytes were required. `NoSpace` reports the cursor at failed
+buffer growth and can leave partial scratch contents.
+
+This layer validates individual tokens. The caller checks container
+balance, separators, root count, field policy and trailing input. Run
+`make test-json-reader` with both [binding directories](#llvm-fixtures)
+set to exercise the inline cases.
+
 ## JSON writer
 
 Import `%Json` and the required `@json.*` operations from
@@ -476,7 +540,7 @@ Make checks the diagnostic codes in the matching `.codes` file. Outputs stay
 in `build/` or the corresponding family subdirectory.
 
 CI uses one bindings revision on Linux x86-64, Linux arm64 and macOS arm64.
-To run all three suites with the same revision, run these commands from the
+To run all suites with the same revision, run these commands from the
 library root. For an existing checkout, fetch `origin master` in place of
 the clone step.
 
