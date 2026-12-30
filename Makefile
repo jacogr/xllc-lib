@@ -41,8 +41,10 @@ test-libc: version
 	@test -n "$(BINDINGS_DIR)" && test -d "$(BINDINGS_DIR)" || { echo "Set BINDINGS_DIR to the libc bindings directory" >&2; exit 1; }
 	"$(XLLC)" test lib/memory -I "$(BINDINGS_DIR)"
 	"$(XLLC)" test lib/collections/hash_index.xlls -I "$(BINDINGS_DIR)"
+	"$(XLLC)" test lib/collections/set.xlls -I "$(BINDINGS_DIR)"
 	@mkdir -p build/libc
 	$(call run_tests,tests/libc,build/libc,-I "$(BINDINGS_DIR)")
+	$(call run_denied,tests/libc,build/libc,-I "$(BINDINGS_DIR)")
 
 define run_denied
 	@set -e; for src in $(1)/denied/*.xlls; do \

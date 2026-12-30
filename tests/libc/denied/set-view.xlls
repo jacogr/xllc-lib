@@ -1,0 +1,11 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../../lib/collections/set.xlls" { %Set, @set.view }
+
+; Changing a key in place would leave the index with a stale hash.
+define void @denied(&ref %Set(i32) ~set) {
+	%keys = ~set.view()
+	&if icmp ne i64 %keys/len, 0 { %keys/data[0] = 9 }
+	&ret
+}
