@@ -13,10 +13,10 @@
 %Sha512 = &struct { h: [8 x i64], block: [128 x i8], bytes: i128 }
 &impl %Digest for %Sha512 { init = @sha512.init, update = @sha512.update, finish = @sha512.finish }
 
-; Darwin ARM64 requires the Apple M1 instruction baseline, including SHA-512.
+; Use AArch64 intrinsics only when Clang advertises the instruction set.
 &cfg(arch = "aarch64") {
-	&cfg(os = "darwin") &include "sha512arm.xlls"
-	&cfg(os != "darwin") &include "sha512portable.xlls"
+	&cfg(feature = "__ARM_FEATURE_SHA512") &include "sha512arm.xlls"
+	&cfg(feature != "__ARM_FEATURE_SHA512") &include "sha512portable.xlls"
 }
 &cfg(arch != "aarch64") &include "sha512portable.xlls"
 

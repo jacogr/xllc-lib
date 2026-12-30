@@ -13,10 +13,10 @@
 %Sha256 = &struct { h: [8 x i32], block: [64 x i8], bytes: i64 }
 &impl %Digest for %Sha256 { init = @sha256.init, update = @sha256.update, finish = @sha256.finish }
 
-; Darwin ARM64 requires the Apple M1 instruction baseline, including SHA-256.
+; Use AArch64 intrinsics only when Clang advertises the instruction set.
 &cfg(arch = "aarch64") {
-	&cfg(os = "darwin") &include "sha256arm.xlls"
-	&cfg(os != "darwin") &include "sha256portable.xlls"
+	&cfg(feature = "__ARM_FEATURE_SHA2") &include "sha256arm.xlls"
+	&cfg(feature != "__ARM_FEATURE_SHA2") &include "sha256portable.xlls"
 }
 &cfg(arch != "aarch64") &include "sha256portable.xlls"
 
