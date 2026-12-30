@@ -1,0 +1,187 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../slice.xlls" { %Slice, @slice.from }
+
+; Negative means before, zero equivalent and positive after.
+%SortedCompare = &alias<T> ptr(i32 (&const T, &const T))
+
+; Search only initialized elements. The end position is a valid result.
+define<T> i64 @sorted.lower_bound(%Slice(&const T) %items, &const T ~key, %SortedCompare(T) %compare) {
+	~lo: i64 = 0
+	~hi = %items/len
+	; Keep the first candidate in the closed range lo through hi.
+	&while icmp ult i64 ~lo, ~hi {
+		%width = sub i64 ~hi, ~lo
+		%mid = add i64 ~lo, &(lshr i64 %width, 1)
+		; Equality keeps the left half so the first equivalent key wins.
+		&if icmp slt i32 &(%compare(%items/data[%mid], ~key)), 0 {
+			~lo = add i64 %mid, 1
+		} &else {
+			~hi = %mid
+		}
+	}
+	&ret ~lo
+}
+
+; An exact search returns the first equivalent position, never a pointer.
+define<T> ?i64 @sorted.find(%Slice(&const T) %items, &const T ~key, %SortedCompare(T) %compare) {
+	%pos = @sorted.lower_bound(%items, ~key, %compare)
+	; The end position cannot be dereferenced, even for an empty slice.
+	&if icmp eq i64 %pos, %items/len { &ret(none) }
+	; A greater neighbor is only an insertion position.
+	&if icmp ne i32 &(%compare(%items/data[%pos], ~key)), 0 { &ret(none) }
+	&ret %pos
+}
+
+; Shift from the end so overlapping writes never replace unread elements.
+; The input can itself be one of the elements about to move.
+define<T> private void @sorted.open(%Slice(T) %storage, &ref i64 ~len, i64 %pos, &const T ~value) {
+	~copy: T = ~value
+	~i = ~len
+	; The caller has checked that the old end is writable.
+	&while icmp ugt i64 ~i, %pos {
+		%prev = sub i64 ~i, 1
+		%storage/data[~i] = %storage/data[%prev]
+		~i = %prev
+	}
+	%storage/data[%pos] = ~copy
+	~len = add i64 ~len, 1
+	&ret
+}
+
+; Insert before equivalent elements. No comparison is needed when full.
+define<T> i1 @sorted.insert(%Slice(T) %storage, &ref i64 ~len, &const T ~value, %SortedCompare(T) %compare) {
+	&try icmp ult i64 ~len, %storage/len
+	%items = @slice.from<&const T>(%storage/data, ~len)
+	%pos = @sorted.lower_bound(%items, ~value, %compare)
+	@sorted.open(%storage, ~len, %pos, ~value)
+	&ret true
+}
+
+; Success reports whether an element was added. A duplicate needs no space.
+define<T> !i1 @sorted.insert_unique(%Slice(T) %storage, &ref i64 ~len, &const T ~value, %SortedCompare(T) %compare) {
+	&try icmp ule i64 ~len, %storage/len
+	%items = @slice.from<&const T>(%storage/data, ~len)
+	%pos = @sorted.lower_bound(%items, ~value, %compare)
+	; Inspect the candidate only when it belongs to the initialized prefix.
+	&if icmp ult i64 %pos, ~len {
+		; An equivalent key preserves the original element even at capacity.
+		&if icmp eq i32 &(%compare(%items/data[%pos], ~value)), 0 { &ret false }
+	}
+	&try icmp ult i64 ~len, %storage/len
+	@sorted.open(%storage, ~len, %pos, ~value)
+	&ret true
+}
+
+; Remove the first equivalent element. The old tail leaves the live prefix.
+define<T> i1 @sorted.remove(%Slice(T) %storage, &ref i64 ~len, &const T ~key, %SortedCompare(T) %compare) {
+	&try icmp ule i64 ~len, %storage/len
+	%items = @slice.from<&const T>(%storage/data, ~len)
+	; Finish reading the key before moving any element it may alias.
+	&if %pos = @sorted.find(%items, ~key, %compare) {
+		~i = %pos
+		%last = sub i64 ~len, 1
+		; Move forward because each destination precedes its source.
+		&while icmp ult i64 ~i, %last {
+			%next = add i64 ~i, 1
+			%storage/data[~i] = %storage/data[%next]
+			~i = %next
+		}
+		~len = %last
+		&ret true
+	}
+	&ret false
+}
+
+&cfg(test) {
+	; Compare unsigned values without subtracting across the sign boundary.
+	define private i32 @ascending(&const i64 ~a, &const i64 ~b) {
+		; Return a negative result only for strict predecessors.
+		&if icmp ult i64 ~a, ~b { &ret -1 }
+		&ret zext i1 &(icmp ugt i64 ~a, ~b) to i32
+	}
+}
+
+&test "empty and missing keys have insertion positions but no match" {
+	~empty: %Slice(&const i64) = zeroinitializer
+	~key: i64 = 0
+	&try icmp eq i64 &(@sorted.lower_bound(~empty, ~key, @ascending)), 0
+	; No address can be read from the empty null slice.
+	&if %bad = @sorted.find(~empty, ~key, @ascending) { &try false }
+	~a: [3 x i64] = zeroinitializer
+	~a[0] = 2
+	~a[1] = 2
+	~a[2] = 4
+	%items = @slice.from<&const i64>(&addr(~a[0]), 3)
+	&try icmp eq i64 &(@sorted.lower_bound(%items, ~key, @ascending)), 0
+	%first = &try @sorted.find(%items, ~a[1], @ascending)
+	&try icmp eq i64 %first, 0
+	~key = 3
+	&try icmp eq i64 &(@sorted.lower_bound(%items, ~key, @ascending)), 2
+	; The next greater element cannot satisfy an exact search.
+	&if %gap = @sorted.find(%items, ~key, @ascending) { &try false }
+	~key = -1
+	&try icmp eq i64 &(@sorted.lower_bound(%items, ~key, @ascending)), 3
+}
+
+&test "a full set still recognizes duplicates and preserves failed edits" {
+	~a: [3 x i64] = zeroinitializer
+	%storage = @slice.from(&addr(~a[0]), 2)
+	~len: i64 = 0
+	~key: i64 = -1
+	%added = &try @sorted.insert_unique(%storage, ~len, ~key, @ascending)
+	&try %added
+	~key = 0
+	&try @sorted.insert(%storage, ~len, ~key, @ascending)
+	%duplicate = &try @sorted.insert_unique(%storage, ~len, ~a[1], @ascending)
+	&try !%duplicate
+	~key = 1
+	; A missing key requires space and must report failure.
+	&if %full = @sorted.insert_unique(%storage, ~len, ~key, @ascending) { &try false } &else {}
+	&try !@sorted.insert(%storage, ~len, ~key, @ascending)
+	&try !@sorted.remove(%storage, ~len, ~key, @ascending)
+	&try icmp eq i64 ~len, 2
+	~len = 3
+	; Even a matching key cannot legitimize an invalid initialized length.
+	&if %bad = @sorted.insert_unique(%storage, ~len, ~a[0], @ascending) { &try false } &else {}
+	&try !@sorted.insert(%storage, ~len, ~key, @ascending)
+	&try !@sorted.remove(%storage, ~len, ~a[0], @ascending)
+	&try icmp eq i64 ~len, 3
+	&try icmp eq i64 ~a[0], 0
+	&try icmp eq i64 ~a[1], -1
+	&try icmp eq i64 ~a[2], 0
+}
+
+&cfg(test) {
+	%Entry = &struct { key: i64, tag: i64 }
+
+	; Ignore tags so the order of equivalent entries stays observable.
+	define private i32 @by_key(&const %Entry ~a, &const %Entry ~b) {
+		&ret @ascending(~a/key, ~b/key)
+	}
+}
+
+&test "overlapping shifts snapshot the input and remove the first equal entry" {
+	~a: [5 x %Entry] = zeroinitializer
+	%storage = @slice.from(&addr(~a[0]), 5)
+	~len: i64 = 3
+	~a[0]/key = 1
+	~a[0]/tag = 11
+	~a[1]/key = 1
+	~a[1]/tag = 22
+	~a[2]/key = 2
+	; Shifting right overwrites the source slot before the new entry lands.
+	&try @sorted.insert(%storage, ~len, ~a[1], @by_key)
+	&try icmp eq i64 ~len, 4
+	&try icmp eq i64 ~a[0]/tag, 22
+	&try icmp eq i64 ~a[1]/tag, 11
+	&try icmp eq i64 ~a[2]/tag, 22
+	&try icmp eq i64 ~a[3]/key, 2
+	; The key aliases the second match but removal must select the first.
+	&try @sorted.remove(%storage, ~len, ~a[1], @by_key)
+	&try icmp eq i64 ~len, 3
+	&try icmp eq i64 ~a[0]/tag, 11
+	&try icmp eq i64 ~a[1]/tag, 22
+	&try icmp eq i64 ~a[2]/key, 2
+}
