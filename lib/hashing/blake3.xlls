@@ -94,13 +94,13 @@ define private void @blake3.compress(&ref [8 x i32] ~cv, &const [16 x i32] ~m, i
 	&ret
 }
 
-; Compress a buffered leaf block with its chunk index. CHUNK_START is bit 0.
-define private void @blake3.leaf(&ref %Blake3 ~s, i32 %flags) {
+; Compress a leaf block with its chunk index. CHUNK_START is bit 0.
+define private void @blake3.leaf(&ref %Blake3 ~s, i32 %flags, ptr(&const i8) %data) {
 	~m: [16 x i32] = zeroinitializer
 	~i: i64 = 0
 	; Decode each word even when the input came from an unaligned span.
 	&while icmp ult i64 ~i, 16 {
-		~m[~i] = @load.le32(&addr(~s/block[&(mul i64 ~i, 4)]))
+		~m[~i] = @load.le32(&addr(%data[&(mul i64 ~i, 4)]))
 		~i = add i64 ~i, 1
 	}
 	%start = zext i1 &(icmp eq i64 ~s/blocks, 0) to i32
@@ -127,10 +127,10 @@ define private void @blake3.parent(&ref %Blake3 ~s, i1 %root) {
 }
 
 ; A following byte proves this full block cannot be the root.
-define private void @blake3.advance(&ref %Blake3 ~s) {
+define private void @blake3.advance(&ref %Blake3 ~s, ptr(&const i8) %data) {
 	; Block 15 ends the chunk. Earlier blocks only advance its chaining value.
 	&if icmp eq i64 ~s/blocks, 15 {
-		@blake3.leaf(~s, 2)
+		@blake3.leaf(~s, 2, %data)
 		~s/chunk = add i64 ~s/chunk, 1
 		~n = ~s/chunk
 		; Each trailing zero joins two subtrees of equal size.
@@ -143,7 +143,7 @@ define private void @blake3.advance(&ref %Blake3 ~s) {
 		@blake3.iv(~s/cv)
 		~s/blocks = 0
 	} &else {
-		@blake3.leaf(~s, 0)
+		@blake3.leaf(~s, 0, %data)
 		~s/blocks = add i64 ~s/blocks, 1
 	}
 	~s/used = 0
@@ -167,7 +167,14 @@ define void @blake3.update(&ref(invalidate) %Blake3 ~s, %Bytes %part) {
 	; An empty update must leave a pending full block intact.
 	&while icmp ult i64 ~i, %part/len {
 		; Flush only when the next byte is available.
-		&if icmp eq i64 ~s/used, 64 { @blake3.advance(~s) }
+		&if icmp eq i64 ~s/used, 64 { @blake3.advance(~s, &addr(~s/block[0])) }
+		; Read directly only with no buffered prefix and at least one following byte.
+		&if and i1 &(icmp eq i64 ~s/used, 0), &(icmp ugt i64 &(sub i64 %part/len, ~i), 64) {
+			~s/used = 64
+			@blake3.advance(~s, &addr(%part/data[~i]))
+			~i = add i64 ~i, 64
+			&continue
+		}
 		%room = sub i64 64, ~s/used
 		%left = sub i64 %part/len, ~i
 		%n = select i1 &(icmp ult i64 %left, %room), i64 %left, i64 %room
@@ -188,7 +195,7 @@ define private void @blake3.end(&ref %Blake3 ~s, ptr(i8) %out) {
 	}
 	; Set CHUNK_END (bit 1) and also ROOT for a single chunk.
 	%flags = select i1 &(icmp eq i64 ~s/depth, 0), i32 10, i32 2
-	@blake3.leaf(~s, %flags)
+	@blake3.leaf(~s, %flags, &addr(~s/block[0]))
 	; For a multi-chunk message the last parent is the root instead.
 	&while icmp ne i64 ~s/depth, 0 {
 		@blake3.parent(~s, &(icmp eq i64 ~s/depth, 1))
