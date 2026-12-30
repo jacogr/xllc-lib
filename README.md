@@ -911,9 +911,11 @@ define i8 @first_byte(%Bytes %prefix, %Bytes %message) {
 `@digest.parts` initializes the state, updates it once per span in order
 and finishes once. It hashes the concatenation without allocating a joined
 buffer. An empty list hashes the empty message. For incremental input,
-use the same three `%Digest` methods directly. Call `init` before the first
-update and again before starting another message. Each update borrows
-its input only for the call. Keep inputs separate from the state.
+use the same three `%Digest` methods directly. Call `init`, then `update`
+zero or more times, then `finish` exactly once. After finishing, call
+`init` again before another update or finish. Each update borrows its
+input only for the call. Input bytes and span descriptors must be
+disjoint from the state.
 Empty updates add no bytes. BLAKE2b retains the last full block until
 another byte arrives or the digest is finished. Its total byte count must
 fit in `i64` interpreted as unsigned. SHA-512 requires fewer than 2^128 bits.

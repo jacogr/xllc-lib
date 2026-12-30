@@ -232,14 +232,19 @@ define void @blake2b.update(&ref(invalidate) %Blake2b256 ~state, %Bytes %part) {
 }
 
 ; Pad only the unused tail. An empty message compresses one zero block.
-define private void @blake2b.end(&ref %Blake2b256 ~state) {
-	~iv = @blake2b.iv()
+define private void @blake2b.pad(&ref %Blake2b256 ~state) {
 	~i = ~state/used
 	; A full last block needs no padding or additional compression.
 	&while icmp ult i64 ~i, 128 {
 		~state/block[~i] = 0
 		~i = add i64 ~i, 1
 	}
+	&ret
+}
+
+; Both paths submit exactly one final block with the unpadded byte count.
+define private void @blake2b.end(&ref %Blake2b256 ~state) {
+	~iv = @blake2b.iv()
 	%count = add i64 ~state/count, ~state/used
 	@blake2b.compress(~state/h, ~iv, &addr(~state/block[0]), %count, true)
 	&ret
@@ -258,6 +263,7 @@ define private void @blake2b.write(&const [8 x i64] ~h, ptr(i8) %out) {
 
 ; The result aliases the state and expires on the next mutation.
 define &borrowed(~state) %Bytes @blake2b.finish(&ref(invalidate) %Blake2b256 ~state) {
+	@blake2b.pad(~state)
 	@blake2b.end(~state)
 	@blake2b.write(~state/h, &addr(~state/block[0]))
 	&ret @slice.from<&const i8>(&addr(~state/block[0]), 32)
@@ -267,7 +273,18 @@ define &borrowed(~state) %Bytes @blake2b.finish(&ref(invalidate) %Blake2b256 ~st
 define void @blake2b.256(%Bytes %input, &ref [32 x i8] ~out) {
 	~state: %Blake2b256
 	@blake2b.init(~state)
-	@blake2b.update(~state, %input)
+	; A single block needs no streaming loop or incremental padding.
+	&if icmp ule i64 %input/len, 128 {
+		~state/block = zeroinitializer
+		~state/used = %input/len
+		; An empty view may have a null data pointer.
+		&if icmp ne i64 %input/len, 0 {
+			@llvm.memcpy.p0.p0.i64(&addr(~state/block[0]), %input/data, %input/len, false)
+		}
+	} &else {
+		@blake2b.update(~state, %input)
+		@blake2b.pad(~state)
+	}
 	@blake2b.end(~state)
 	@blake2b.write(~state/h, &addr(~out[0]))
 	&ret

@@ -3,7 +3,8 @@
 
 &import "../slice.xlls" { %Slice, %Bytes }
 
-; Initialize before feeding any spans. An empty update adds no bytes.
+; Call init, zero or more updates, then finish once. Reinitialize to reuse.
+; Inputs must be disjoint from the state. An empty update adds no bytes.
 %Digest = &trait {
 	void @init(&ref(invalidate) Self),
 	void @update(&ref(invalidate) Self, %Bytes),
