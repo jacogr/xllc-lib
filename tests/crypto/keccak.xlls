@@ -1,0 +1,47 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+&import "../../lib/hashing/keccak.xlls" { @keccak.256 }
+&import "../../lib/slice.xlls" { %Bytes, @slice.from }
+&import "../../lib/str.xlls" { @str.equal }
+
+; Independent answers from OpenSSL 4.0.3 dgst -keccak-256 -binary.
+define private i1 @answer(%Bytes %input, %Bytes %expected) {
+	~out: [32 x i8]
+	@keccak.256(%input, ~out)
+	&ret @str.equal(@slice.from<&const i8>(&addr(~out[0]), 32), %expected)
+}
+
+&test "Original Keccak-256 hashes empty and short messages" {
+	~empty: %Bytes = zeroinitializer
+	&try @answer(~empty,
+		&s"\C5\D2\46\01\86\F7\23\3C\92\7E\7D\B2\DC\C7\03\C0\E5\00\B6\53\CA\82\27\3B\7B\FA\D8\04\5D\85\A4\70")
+	&try @answer(&s"abc",
+		&s"\4E\03\65\7A\EA\45\A9\4F\C7\D4\7B\A8\26\C8\D6\67\C0\D1\E6\E3\3A\64\A0\36\EC\44\F5\8F\A1\2D\6C\45")
+	; Python hashlib.sha3_256(b"abc") uses the SHA-3 suffix.
+	&try !@answer(&s"abc",
+		&s"\3A\98\5D\A7\4F\E2\25\B2\04\5C\17\2D\6B\D3\90\BD\85\5F\08\6E\3E\9D\52\5B\46\BF\E2\45\11\43\15\32")
+}
+
+&test "Keccak pads one remaining byte, full rate blocks and unaligned messages" {
+	~data: [410 x i8]
+	~i: i64 = 0
+	; Hash prefixes of bytes(i % 256 for i in range(409)) at offset one.
+	&while icmp ult i64 ~i, 409 {
+		~data[&(add i64 ~i, 1)] = trunc i64 ~i to i8
+		~i = add i64 ~i, 1
+	}
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 135),
+		&s"\CB\DF\D9\DE\E5\FA\AD\38\18\D6\B0\6F\95\A2\19\FD\29\0B\0E\17\06\F6\A8\2E\5A\59\5B\9C\E9\FA\CA\62")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 136),
+		&s"\7C\E7\59\F1\AB\7F\9C\E4\37\71\99\70\C2\6B\0A\66\FF\11\FE\3E\38\E1\7D\F8\9C\F5\D2\9C\7D\7F\80\7E")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 137),
+		&s"\AC\73\D4\FA\E6\8B\84\53\F7\64\00\7C\1A\20\CE\95\99\41\87\86\1F\0C\32\27\A3\A8\E9\9A\73\A3\B1\DB")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 271),
+		&s"\7C\97\48\95\B2\A8\83\03\FF\2D\C6\B5\8F\43\8C\EB\0B\29\8C\AC\91\09\9A\C0\53\9C\C0\F4\77\50\61\91")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 272),
+		&s"\FD\F2\EC\49\E7\49\96\0D\3C\85\21\A0\21\9A\F8\D0\3E\30\E2\B3\BF\19\BD\16\15\0E\E0\EA\F1\33\D6\6E")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 409),
+		&s"\C0\63\1D\A3\AF\D6\8E\64\2F\1A\9E\33\7E\2B\F0\F6\0E\62\40\5A\1D\FF\5F\E7\70\37\97\B6\4D\65\B4\2E")
+}

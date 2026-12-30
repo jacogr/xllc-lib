@@ -1,0 +1,124 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+; Original Keccak-256. Keccak-f[1600] uses 64-bit lanes indexed by x + 5*y.
+; https://keccak.team/keccak_specs_summary.html
+&import "../slice.xlls" { %Bytes }
+&import "../endian.xlls" { @load.le64, @store.le64 }
+&import <llvm:bit> { @llvm.fshl.i64 }
+
+@keccak.rc = private constant [24 x i64] [
+	i64 u0x0000000000000001, i64 u0x0000000000008082, i64 u0x800000000000808A, i64 u0x8000000080008000,
+	i64 u0x000000000000808B, i64 u0x0000000080000001, i64 u0x8000000080008081, i64 u0x8000000000008009,
+	i64 u0x000000000000008A, i64 u0x0000000000000088, i64 u0x0000000080008009, i64 u0x000000008000000A,
+	i64 u0x000000008000808B, i64 u0x800000000000008B, i64 u0x8000000000008089, i64 u0x8000000000008003,
+	i64 u0x8000000000008002, i64 u0x8000000000000080, i64 u0x000000000000800A, i64 u0x800000008000000A,
+	i64 u0x8000000080008081, i64 u0x8000000000008080, i64 u0x0000000080000001, i64 u0x8000000080008008
+]
+
+@keccak.rho = private constant [25 x i8] [
+	i8 0, i8 1, i8 62, i8 28, i8 27,
+	i8 36, i8 44, i8 6, i8 55, i8 20,
+	i8 3, i8 10, i8 43, i8 25, i8 39,
+	i8 41, i8 45, i8 15, i8 21, i8 8,
+	i8 18, i8 2, i8 61, i8 56, i8 14
+]
+
+; Permute all 25 lanes, including the eight capacity lanes.
+define private void @keccak.permute(&ref [25 x i64] ~a) {
+	~c: [5 x i64]
+	~b: [25 x i64]
+	~round: i64 = 0
+	; Each round applies theta, rho, pi, chi and iota in order.
+	&while icmp ult i64 ~round, 24 {
+		~x: i64 = 0
+		; Compute column parities from the previous state.
+		&while icmp ult i64 ~x, 5 {
+			%top = xor i64 ~a[~x], ~a[&(add i64 ~x, 5)]
+			%mid = xor i64 ~a[&(add i64 ~x, 10)], ~a[&(add i64 ~x, 15)]
+			~c[~x] = xor i64 &(xor i64 %top, %mid), ~a[&(add i64 ~x, 20)]
+			~x = add i64 ~x, 1
+		}
+		~x = 0
+		; Theta adds the two neighboring parities to each lane of the column.
+		&while icmp ult i64 ~x, 5 {
+			%left = urem i64 &(add i64 ~x, 4), 5
+			%right = urem i64 &(add i64 ~x, 1), 5
+			%d = xor i64 ~c[%left], &(@llvm.fshl.i64(~c[%right], ~c[%right], 1))
+			~y: i64 = 0
+			; Rho rotates each lane and pi moves it to (y, 2*x + 3*y mod 5).
+			&while icmp ult i64 ~y, 5 {
+				%from = add i64 ~x, &(mul i64 ~y, 5)
+				%lane = xor i64 ~a[%from], %d
+				%shift: ptr(&const i8) = getelementptr [25 x i8], ptr @keccak.rho, i64 0, i64 %from
+				%row = urem i64 &(add i64 &(mul i64 ~x, 2), &(mul i64 ~y, 3)), 5
+				%to = add i64 ~y, &(mul i64 %row, 5)
+				~b[%to] = @llvm.fshl.i64(%lane, %lane, &(zext i8 %shift[0] to i64))
+				~y = add i64 ~y, 1
+			}
+			~x = add i64 ~x, 1
+		}
+		~base: i64 = 0
+		; Chi reads a complete row before iota changes the first lane.
+		&while icmp ult i64 ~base, 25 {
+			~x = 0
+			; Wrap both neighbors within this row.
+			&while icmp ult i64 ~x, 5 {
+				%i = add i64 ~base, ~x
+				%j = add i64 ~base, &(urem i64 &(add i64 ~x, 1), 5)
+				%k = add i64 ~base, &(urem i64 &(add i64 ~x, 2), 5)
+				~a[%i] = xor i64 ~b[%i], &(and i64 &(xor i64 ~b[%j], -1), ~b[%k])
+				~x = add i64 ~x, 1
+			}
+			~base = add i64 ~base, 5
+		}
+		%rc: ptr(&const i64) = getelementptr [24 x i64], ptr @keccak.rc, i64 0, i64 ~round
+		~a[0] = xor i64 ~a[0], %rc[0]
+		~round = add i64 ~round, 1
+	}
+	ret void
+}
+
+; XOR one complete 1088-bit rate block into the state before permutation.
+define private void @keccak.absorb(&ref [25 x i64] ~state, ptr(&const i8) %block) {
+	~i: i64 = 0
+	; Load each lane in little-endian order from possibly unaligned bytes.
+	&while icmp ult i64 ~i, 17 {
+		%word = @load.le64(&addr(%block[&(mul i64 ~i, 8)]))
+		~state[~i] = xor i64 ~state[~i], %word
+		~i = add i64 ~i, 1
+	}
+	@keccak.permute(~state)
+	ret void
+}
+
+; Borrow the message and fill the caller's separate 32-byte digest.
+define void @keccak.256(%Bytes %input, &ref [32 x i8] ~out) {
+	~state: [25 x i64] = zeroinitializer
+	~used: i64 = 0
+	; Exact multiples of the rate need a separate padded block.
+	&while icmp uge i64 &(sub i64 %input/len, ~used), 136 {
+		@keccak.absorb(~state, &addr(%input/data[~used]))
+		~used = add i64 ~used, 136
+	}
+	~tail: [136 x i8] = zeroinitializer
+	~i: i64 = 0
+	; Leave at least one byte for the original Keccak pad10*1 delimiter.
+	&while icmp ult i64 ~used, %input/len {
+		~tail[~i] = %input/data[~used]
+		~used = add i64 ~used, 1
+		~i = add i64 ~i, 1
+	}
+	~tail[~i] = 1
+	; When 135 bytes remain, both padding bits occupy the same byte.
+	~tail[135] = or i8 ~tail[135], 128
+	@keccak.absorb(~state, &addr(~tail[0]))
+	~i = 0
+	; The entire digest fits in the first four lanes.
+	&while icmp ult i64 ~i, 4 {
+		@store.le64(&addr(~out[&(mul i64 ~i, 8)]), ~state[~i])
+		~i = add i64 ~i, 1
+	}
+	ret void
+}

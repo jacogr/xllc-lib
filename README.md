@@ -867,6 +867,20 @@ On AArch64, SHA-512 and Ed25519 verification use the ARM compressor
 when Clang defines `__ARM_FEATURE_SHA512`. Otherwise they use the portable
 compressor. See [SHA target selection](#sha-target-selection).
 
+## Keccak-256
+
+```llvm
+&import <lib:hashing/keccak> { @keccak.256 }
+```
+
+Pass a `%Bytes` input and a writable `[32 x i8]` output. This one-shot
+function uses the original Keccak padding required by JAM. SHA3-256 uses
+a different delimiter and produces a different digest.
+
+The [implementation](https://github.com/jacogr/ragnarox/blob/4adfa45686207a44b48e7107a3972bd3b509e76c/lib/hash/keccak.xlls)
+and [known answers](https://github.com/jacogr/ragnarox/blob/4adfa45686207a44b48e7107a3972bd3b509e76c/tests/hash/keccak.xlls)
+come from Ragnaröx under MIT OR Apache-2.0.
+
 ## BLAKE2b-256
 
 With the same library and LLVM roots, import `@blake2b.256` from
