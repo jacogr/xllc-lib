@@ -1,0 +1,33 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/hashing/sha512.xlls" { %Sha512, @sha512, @sha512.parts }
+&import "../../lib/hashing/digest.xlls" { @digest.parts }
+&import "../../lib/slice.xlls" { %Bytes, @slice.from }
+&import <llvm:memory> { @llvm.memcpy.p0.p0.i64 }
+
+; All seven paths receive the same input, cut positions and separate output.
+define i1 @xllc_direct(ptr(&const i8) %p, i64 %n, i64 %a, i64 %b, &ref [64 x i8] ~out) {
+	@sha512(@slice.from<&const i8>(%p, %n), ~out)
+	&ret true
+}
+
+; Match the three-part call used by Ed25519 verification.
+define i1 @xllc_parts(ptr(&const i8) %p, i64 %n, i64 %a, i64 %b, &ref [64 x i8] ~out) {
+	@sha512.parts(@slice.from<&const i8>(%p, %a),
+		@slice.from<&const i8>(&addr(%p[%a]), &(sub i64 %b, %a)),
+		@slice.from<&const i8>(&addr(%p[%b]), &(sub i64 %n, %b)), ~out)
+	&ret true
+}
+
+; Copy the borrowed digest before the local state expires.
+define i1 @xllc_stream(ptr(&const i8) %p, i64 %n, i64 %a, i64 %b, &ref [64 x i8] ~out) {
+	~state: %Sha512
+	~parts: [3 x %Bytes]
+	~parts[0] = @slice.from<&const i8>(%p, %a)
+	~parts[1] = @slice.from<&const i8>(&addr(%p[%a]), &(sub i64 %b, %a))
+	~parts[2] = @slice.from<&const i8>(&addr(%p[%b]), &(sub i64 %n, %b))
+	%digest = @digest.parts(~state, @slice.from<&const %Bytes>(&addr(~parts[0]), 3))
+	@llvm.memcpy.p0.p0.i64(&addr(~out[0]), %digest/data, 64, false)
+	&ret true
+}
