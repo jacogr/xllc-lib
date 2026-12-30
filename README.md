@@ -72,6 +72,28 @@ same storage. An empty view may have a null pointer.
 - `@slice.sub(view, start, count)` returns an optional slice. An empty
   range at `len` is present. The count must fit in `len - start`.
 
+`@slice.from` declares `&borrowed(%data)`. The pointer supplies the storage.
+A local slice descriptor can safely wrap caller-owned bytes. Inspect the
+constructor and both returns in the [example](tests/inspect/slice.xlls).
+
+```sh
+xllc inspect tests/inspect/slice.xlls --symbol @slice.from --json
+xllc inspect tests/inspect/slice.xlls --symbol @local
+xllc inspect tests/inspect/slice.xlls --symbol @caller
+```
+
+The constructor reports `borrowed_sources: [0]`. Only `@local` reports
+`borrow_escape`. Supply storage from the caller or return independent
+contents to keep the bytes alive.
+
+Treat these findings as guidance. Rebuilding a view from a local copy
+of a caller's slice can make the compiler flag the copy's `data` field
+even though the caller still owns the bytes. A subslice, element pointer
+or reader view can also lose the link to the original bytes. The current
+analysis can mistake a temporary descriptor or cursor for the backing
+storage, so `@slice.sub`, `@slice.at`, `@reader.from`, `@reader.peek` and
+`@reader.take` remain unannotated.
+
 A `%Slice(&const T)` protects its elements through either operation.
 Use `@slice.from<&const i32>` to restrict access to mutable words.
 `%Bytes` in `lib/slice.xlls` aliases `%Slice(&const i8)`. `%Str` in

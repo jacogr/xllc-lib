@@ -8,7 +8,7 @@
 %Bytes = &alias %Slice(&const i8)
 
 ; The caller supplies a live range of len elements. Empty ranges may use null.
-define<T: &const> %Slice(T) @slice.from(ptr(T) %data, i64 %len) {
+define<T: &const> &borrowed(%data) %Slice(T) @slice.from(ptr(T) %data, i64 %len) {
 	~view: %Slice(T) = zeroinitializer
 	~view/data = %data
 	~view/len = %len
