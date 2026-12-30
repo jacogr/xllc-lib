@@ -620,6 +620,57 @@ define !i1 @example() {
 - `destroy` invalidates all views, releases both allocations and restores
   the reusable zero state. Referenced resources remain the caller's responsibility.
 
+## Insertion-ordered maps
+
+Import [`lib/collections/map.xlls`](lib/collections/map.xlls) with libc
+bindings. A zeroed `%Map(K, V)` uses the set's index and dense key positions.
+A separate array stores values at those same positions. One length covers
+both arrays. Treat the fields as internal and avoid copying a live map.
+
+```llvm
+&import "../lib/collections/map.xlls" { %Map, @map.put, @map.get, @map.view, @map.destroy }
+&import "../lib/key.xlls" { %Key }
+&import "../lib/integer.xlls" { @i32.hash, @i32.equal }
+
+&impl %Key for i32 { hash = @i32.hash, equal = @i32.equal }
+
+define !i1 @example() {
+    ~map: %Map(i32, i64) = zeroinitializer
+    &defer @map.destroy(~map)
+    ~key: i32 = 7
+    %added = &try ~map.put(~key, 0)
+    &try %added
+    &if %zero = ~map.get(~key) {
+        &try icmp eq i64 %zero, 0
+    } &else { &ret false }
+    %view = ~map.view()
+    ~saved: i32 = %view/keys[0]
+    ~value: i64 = %view/values[0]
+    %inserted = &try ~map.put(~saved, &(add i64 ~value, 1))
+    &try !%inserted
+    &ret true
+}
+```
+
+- `put` borrows a key and takes a value by copy. Its `!i1` result distinguishes
+  a new pair (true), replacement (successful false) and failure. Replacement
+  keeps the original key and position and needs no growth. A miss snapshots
+  the key before storage can move. Bind literal keys to locals first.
+- `get` returns a shallow `?V` copy. Zero and false are present values.
+  `view()` borrows a read-only `%MapView(K, V)`. Traverse `keys[i]` and
+  `values[i]` together for indices below `len` in first-insertion order.
+  Copy view elements to locals as above before calling `put` to avoid
+  `borrow_conflict` on a direct view argument.
+- Import `@map.reserve` to reserve a total pair count. If reserve or put
+  fails, existing mappings, length and order survive. Capacity may increase
+  and keys may move before value growth fails. **Reacquire views after every
+  put or reserve, even on failure.** Retry once storage is available.
+- Use shallow-copyable keys and values. Keep referenced backing live and
+  separate from movable map storage. Keys must stay immutable with stable
+  [hash and equality](#looking-up-integer-keys). The caller owns referenced
+  resources, including those of replaced values. `destroy` invalidates views,
+  releases the arrays and index, and restores the reusable zero state.
+
 ## Shared hash index
 
 Import `%HashIndex`, `%HashVacancy` and the operations below from
@@ -852,7 +903,7 @@ run separately from the executable and rejection cases in `tests/llvm/`.
 ### Optional libc fixtures
 
 Set `BINDINGS_DIR` to include the allocation suite. `make test-libc` runs
-inline memory, hash index and set tests plus the executable consumers
+inline memory, hash index, set and map tests plus the executable consumers
 and rejection cases under `tests/libc/`. The compiler resolves `<stdlib.h>` to `stdlib.h.xlls`
 under this root. Consumers using both allocation and cursor modules need
 both `-I "$BINDINGS_DIR"` and `-I "llvm=$LLVM_BINDINGS_DIR"`.
