@@ -21,7 +21,7 @@ define private <4 x i64> @ed25519.wide4(<4 x i32> %a, <4 x i32> %b) {
 }
 
 ; Two parallel carry chains meet at digit four. Fold the last carry with 2^255 = 19.
-define private %Ed25519.Quad @ed25519.carry4(&const %Ed25519.Wide ~input) {
+define private %Ed25519.Quad @ed25519.carry4(&const %Ed25519.Wide ~input) alwaysinline {
 	~z: %Ed25519.Wide = ~input
 	~c0: <4 x i64> = lshr <4 x i64> ~z[0], <i64 26, i64 26, i64 26, i64 26>
 	~z[0] = and <4 x i64> ~z[0], <i64 67108863, i64 67108863, i64 67108863, i64 67108863>
@@ -420,7 +420,7 @@ define private <4 x i32> @ed25519.bias4(i64 %i) {
 }
 
 ; Carry each loose digit independently before the final doubling product.
-define private %Ed25519.Quad @ed25519.weak4(&const %Ed25519.Quad ~a) {
+define private %Ed25519.Quad @ed25519.weak4(&const %Ed25519.Quad ~a) alwaysinline {
 	~out: %Ed25519.Quad
 	%top = lshr <4 x i32> ~a[9], <i32 25, i32 25, i32 25, i32 25>
 	~carry: <4 x i32> = mul <4 x i32> %top, <i32 19, i32 19, i32 19, i32 19>

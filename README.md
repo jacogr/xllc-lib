@@ -851,6 +851,17 @@ Release nested resources first. `@heap.release(~slot)` frees the base,
 invalidates all views into it and sets the slot to null. Releasing a null
 slot does nothing. Never release an interior pointer or arena address.
 
+## Ed25519 verification and SHA-512
+
+With `-I lib=path/to/xllc-lib/lib -I llvm=path/to/bindings/llvm`, import
+`@ed25519.verify` from `<lib:crypto/ed25519>`. It takes three borrowed
+`%Bytes` views in public key, message, signature order and returns `i1`.
+Verification uses ZIP 215 rules and variable-time arithmetic for public
+inputs only. See [target selection and source notices](lib/crypto/README.md).
+
+For SHA-512 alone, import `@sha512` from `<lib:hashing/sha512>`.
+Pass a `%Bytes` input and a writable `[64 x i8]` output.
+
 ## Run the fixtures
 
 Install a [published xllc nightly](https://github.com/jacogr/xllc/releases/tag/nightly)
@@ -911,6 +922,13 @@ both `-I "$BINDINGS_DIR"` and `-I "llvm=$LLVM_BINDINGS_DIR"`.
 CI reads the nightly version pointer once per run. Linux x86-64, Linux
 arm64 and macOS arm64 jobs download the matching archives, verify SHA-256
 before extraction and check the reported version before testing.
+
+## Benchmarks
+
+Run `make bench LLVM_BINDINGS_DIR=path/to/bindings/llvm` with the same
+compiler settings as the LLVM tests, plus Cargo, Python 3 and OpenSSL 3
+development files (Homebrew openssl@3 on Darwin). CI runs the same target
+in independent `Bench` jobs. See [Ed25519 comparisons](lib/crypto/README.md#benchmarks).
 
 ## Planned modules
 

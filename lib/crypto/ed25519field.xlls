@@ -31,7 +31,7 @@ define ?%Ed25519.Field @ed25519.fe.decode(%Bytes %in) {
 }
 
 ; Add independently, leaving the carries for multiplication or normalization.
-define %Ed25519.Field @ed25519.fe.add(&const %Ed25519.Field ~a, &const %Ed25519.Field ~b) {
+define %Ed25519.Field @ed25519.fe.add(&const %Ed25519.Field ~a, &const %Ed25519.Field ~b) alwaysinline {
 	~out: %Ed25519.Field
 	~i: i64 = 0
 	; Keep headroom for point formulas.
@@ -58,7 +58,7 @@ define private %Ed25519.Field @ed25519.fe.reduce(&const %Ed25519.Field ~a) {
 }
 
 ; Add 16p before subtracting to accommodate any 54-bit subtrahend.
-define %Ed25519.Field @ed25519.fe.sub(&const %Ed25519.Field ~a, &const %Ed25519.Field ~b) {
+define %Ed25519.Field @ed25519.fe.sub(&const %Ed25519.Field ~a, &const %Ed25519.Field ~b) alwaysinline {
 	~t: %Ed25519.Field
 	~t[0] = sub i64 &(add i64 ~a[0], 36028797018963664), ~b[0]
 	~i: i64 = 1
@@ -76,7 +76,7 @@ define private i128 @ed25519.fe.wide(i64 %a, i64 %b) {
 }
 
 ; Fold degrees five through eight directly into the five coefficients.
-define %Ed25519.Field @ed25519.fe.mul(&const %Ed25519.Field ~a, &const %Ed25519.Field ~b) {
+define %Ed25519.Field @ed25519.fe.mul(&const %Ed25519.Field ~a, &const %Ed25519.Field ~b) alwaysinline {
 	%b1x19 = mul i64 ~b[1], 19
 	%b2x19 = mul i64 ~b[2], 19
 	%b3x19 = mul i64 ~b[3], 19
@@ -117,7 +117,7 @@ define %Ed25519.Field @ed25519.fe.mul(&const %Ed25519.Field ~a, &const %Ed25519.
 
 ; One iteration of FieldElement51::pow2k from curve25519-dalek 4.1.3.
 ; Each pair of off-diagonal products contributes twice.
-define %Ed25519.Field @ed25519.fe.square(&const %Ed25519.Field ~a) {
+define %Ed25519.Field @ed25519.fe.square(&const %Ed25519.Field ~a) alwaysinline {
 	%a3x19 = mul i64 ~a[3], 19
 	%a4x19 = mul i64 ~a[4], 19
 

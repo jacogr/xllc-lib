@@ -1,4 +1,5 @@
 <!--
+Copyright (c) 2026 xllc contributors
 Copyright (c) 2026 ragnarox contributors
 SPDX-License-Identifier: MIT OR Apache-2.0
 -->
@@ -9,6 +10,34 @@ Adapted from [Ragnaröx](https://github.com/jacogr/ragnarox/tree/eda96430f32cc08
 with the [earlier scalar and vector selection](https://github.com/jacogr/ragnarox/blob/2769881623404348c5d7c20c56e949fba6581f17/lib/crypto/ed25519window.xlls).
 See [LICENSE-ragnarox](LICENSE-ragnarox) for the source and test notices.
 The SHA-512 compressor also carries [RustCrypto notices](../hashing/LICENSE-RustCrypto).
+
+## Target selection
+
+The target architecture and OS select one point loop at compile time.
+Linux AArch64 and wasm32 use the scalar projective loop. Darwin AArch64
+and x86-64 use four packed lanes. There is no runtime CPU probe. The OS
+split reflects measurements on specific hosts and may not suit every CPU.
+
+Use `-Dxllc_ed25519_scalar` or `-Dxllc_ed25519_vector` to compare on the same
+machine or to select a loop for an opaque target. Scalar wins if both are
+set. The independent `-Dxllc_sha512_arm` option requires AArch64 hardware
+support for the SHA-512 instructions. The default uses portable SHA-512.
+
+## Benchmarks
+
+`make bench-ed25519` runs the default path at `-O3` with x86-64-v3 and
+generic tuning on Linux x86-64. It compares ed25519-zebra 4.1.0 (Cargo
+release defaults) and host OpenSSL in one process. All three prepare the
+public key on each call. Every engine must accept 64 generated signatures
+per size and reject the corresponding extended messages before timing.
+These ordinary valid inputs measure speed only. The libraries can differ
+on other inputs.
+
+After warmup, twelve rounds rotate through all six execution orders twice.
+Each timing covers 384 calls. The summary shows median times and the
+median of paired time ratios. Below 1.0× means XLLC was faster. See
+`build/bench/ed25519/rounds.txt` for message length, round and microseconds
+per call in XLLC, Zebra, OpenSSL order.
 
 ## Ed25519 verification arithmetic
 
@@ -107,7 +136,7 @@ Recoding preserves each integer exactly without a subgroup assumption.
 
 Each shared doubling advances both prefixes. Mixed addition handles
 a negative digit by exchanging the two sum and difference coordinates
-and reversing the sign of the 2dT term. The loop retains an extended
+and reversing the sign of the 2dT term. The packed loop retains an extended
 point with one coordinate per lane. Only the final result returns to
 radix 2^51 for the cofactored comparison. Branches and table indices
 depend on public digits only.
