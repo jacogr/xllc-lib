@@ -82,6 +82,15 @@ fn main() {
             bridge(&args[0], c"stream"),
         )
     };
+    let [shared, shared_stream, loop_direct, forced, loop_stream] = unsafe {
+        [
+            bridge(&args[2], c"direct"),
+            bridge(&args[2], c"stream"),
+            bridge(&args[3], c"direct"),
+            bridge(&args[4], c"direct"),
+            bridge(&args[3], c"stream"),
+        ]
+    };
     let mut params = Params::new();
     params.hash_length(32);
     let simd = |input: &[u8]| -> Digest { params.hash(input).as_bytes().try_into().unwrap() };
@@ -89,7 +98,7 @@ fn main() {
     // Validate the entire inventory before timing any implementation.
     let mut stdin = io::stdin().lock();
     let mut cases = Vec::new();
-    for arg in &args[2..] {
+    for arg in &args[5..] {
         let n: usize = arg.parse().unwrap();
         let mut expected = [0; 32];
         let mut bytes = vec![0; n];
@@ -100,7 +109,16 @@ fn main() {
             let start = storage.as_ptr().align_offset(64) + offset;
             let input = &mut storage[start..start + n];
             input.copy_from_slice(&bytes);
-            for hash in [direct, old, stream] {
+            for hash in [
+                direct,
+                old,
+                stream,
+                shared,
+                shared_stream,
+                loop_direct,
+                forced,
+                loop_stream,
+            ] {
                 assert_eq!(native(hash, input), expected, "{n} bytes offset {offset}");
             }
             assert_eq!(simd(input), expected);
@@ -112,24 +130,29 @@ fn main() {
 
     for (storage, start, n, offset) in cases {
         let input = &storage[start..start + n];
-        let calls = 16384 / n.div_ceil(128).max(1);
-        // Warm up once, then rotate all five positions forward and backward twice.
+        let calls = 8192 / n.div_ceil(128).max(1);
+        // Warm up once, then rotate all ten positions forward and backward.
         for round in 0..=20 {
-            let mut times = [0; 5];
-            for pos in 0..5 {
-                let step = if round % 10 < 5 { 1 } else { 4 };
-                let arm = (round + step * pos) % 5;
+            let mut times = [0; 10];
+            for pos in 0..10 {
+                let step = if round % 20 < 10 { 1 } else { 9 };
+                let arm = (round + step * pos) % 10;
                 times[arm] = match arm {
                     0 => measure(input, calls, |b| native(direct, b)),
                     1 => measure(input, calls, |b| native(old, b)),
                     2 => measure(input, calls, |b| native(stream, b)),
                     3 => measure(input, calls, simd),
-                    _ => measure(input, calls, sodium),
+                    4 => measure(input, calls, sodium),
+                    5 => measure(input, calls, |b| native(shared, b)),
+                    6 => measure(input, calls, |b| native(shared_stream, b)),
+                    7 => measure(input, calls, |b| native(loop_direct, b)),
+                    8 => measure(input, calls, |b| native(forced, b)),
+                    _ => measure(input, calls, |b| native(loop_stream, b)),
                 };
             }
             if round > 0 {
-                let [x, o, t, b, s] = times;
-                println!("{n} {offset} {round} {calls} {x} {o} {t} {b} {s}");
+                let [x, o, t, b, s, h, u, l, f, v] = times;
+                println!("{n} {offset} {round} {calls} {x} {o} {t} {b} {s} {h} {u} {l} {f} {v}");
             }
         }
     }

@@ -13,36 +13,34 @@ sizes = (0, 1, 32, 36, 64, 127, 128, 129, 255, 256, 257, 407, 439, 471, 1024, 18
 message = hashlib.shake_256(b"ragnarox/blake2b-256/v1").digest(max(sizes))
 data = b"".join(hashlib.blake2b(message[:n], digest_size=32).digest() + message[:n] for n in sizes)
 out = Path(sys.argv[1])
-command = [out / "release/bench-blake2b", out / "current.so", out / "old.so", *map(str, sizes)]
+command = [out / "release/bench-blake2b", out / "current.so", out / "old.so", out / "shared.so", out / "loop.so", out / "forced.so", *map(str, sizes)]
 rounds = subprocess.check_output(command, input=data)
 (out / "rounds.txt").write_bytes(rounds)
 samples = {}
 for line in rounds.splitlines():
-    n, offset, r, calls, x, old, stream, simd, sodium = map(int, line.split())
+    n, offset, r, calls, x, old, stream, simd, sodium, h, u, l, f, v = map(int, line.split())
     rows = samples.setdefault((n, offset), [])
     if r != len(rows) + 1:
         raise ValueError("out-of-order rounds")
     rows.append((x/calls, old/calls, stream/calls, simd/calls, sodium/calls,
-                 x/old, stream/x, x/simd, x/sodium))
+                 h/calls, u/calls, l/calls, f/calls, v/calls,
+                 x/old, h/x, u/stream, l/x, f/x, v/stream, l/old, l/h, h/simd, l/simd, h/sodium, l/sodium, f/old, f/simd, f/sodium))
 
-print("## BLAKE2b-256")
-print("\nMedian ns/hash and median paired ratios across 20 rounds. All five paths matched hashlib.")
-print("Direct / competitor below 1× wins. Offset is relative to a 64-byte boundary.\n")
-print("| Bytes | Offset | Direct | 3069481 | Stream | blake2b_simd | libsodium | Direct / old | Stream / direct | Direct / simd | Direct / sodium |")
-print("|---:" * 11 + "|")
-wins = [0, 0]
-for n in sizes:
-    for offset in (0, 1):
-        rows = samples[n, offset]
-        if len(rows) != 20:
-            raise ValueError("incomplete rounds")
-        values = list(map(statistics.median, zip(*rows)))
-        cells = [f"{v:.2f}" for v in values[:5]] + [f"{v:.4f}×" for v in values[5:]]
-        for i, ratio in enumerate(values[-2:]):
-            if ratio >= 1:
-                cells[i - 2] = f"**{cells[i - 2]}**"
-            else:
-                wins[i] += 1
-        print(f"| {n} | {offset} | " + " | ".join(cells) + " |")
-total = len(samples)
-print(f"\nMisses out of {total} cases — blake2b_simd {total-wins[0]}, libsodium {total-wins[1]}.")
+print("## BLAKE2b-256 trial")
+print("All ten paths matched hashlib. Medians of 20 paired rounds per case.")
+print("X current, O original, T current stream, B simd, S sodium, H shared, U shared stream, L loop + shared, F loop + forced, V loop stream.")
+for label, names, start in [
+    ("ns/hash", "X O T B S H U L F V", 0),
+    ("paired ratios", "X/O H/X U/T L/X F/X V/T L/O L/H H/B L/B H/S L/S F/O F/B F/S", 10),
+]:
+    print(f"\n### {label}\n")
+    print("| Bytes | Offset | " + " | ".join(names.split()) + " |")
+    print("|---:" * (2 + len(names.split())) + "|")
+    for n in sizes:
+        for offset in (0, 1):
+            rows = samples[n, offset]
+            if len(rows) != 20:
+                raise ValueError("incomplete rounds")
+            values = list(map(statistics.median, zip(*rows)))
+            cells = [f"{v:.6f}" for v in values[start:start+len(names.split())]]
+            print(f"| {n} | {offset} | " + " | ".join(cells) + " |")

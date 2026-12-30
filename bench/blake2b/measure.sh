@@ -30,6 +30,10 @@ build_bridge() {
 }
 build_bridge direct "$PWD/$out/original/lib" old
 build_bridge bridge "$PWD/lib" current
+python3 "$src/trial.py" "$out"
+for variant in shared loop forced; do
+	build_bridge bridge "$PWD/$out/$variant/lib" "$variant"
+done
 cargo build --manifest-path "$src/Cargo.toml" --target-dir "$out" --release --locked
 {
 	python3 "$src/measure.py" "$out"
@@ -38,7 +42,16 @@ cargo build --manifest-path "$src/Cargo.toml" --target-dir "$out" --release --lo
 	echo "$(rustc --version) --release $RUSTFLAGS. blake2b_simd 1.0.5. libsodium $(pkg-config --modversion libsodium)."
 	echo
 	echo '~~~'
-	llvm-size "$out/current.o" "$out/old.o"
+	llvm-size "$out/"{old,current,shared,loop,forced}.o
 	echo '~~~'
 	echo
 } | tee "$out/summary.md"
+
+# Keep code generation evidence in the job log, outside the Markdown tables.
+for name in old current shared loop forced; do
+	echo "::group::Generated code $name"
+	llvm-objdump -dr --no-show-raw-insn "$out/$name.o" > "$out/$name.asm"
+	awk '/^[[:xdigit:]]+ <.*>:/ { print; next }
+	     /[[:space:]](callq?|bl|memcpy|memset|cmp[qwl]?|b.hi|ja|jbe)[[:space:]]|R_X86_64_PLT32|R_AARCH64_CALL26/ { print }' "$out/$name.asm"
+	echo "::endgroup::"
+done
