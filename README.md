@@ -655,6 +655,42 @@ in the position field marks a vacancy. The first 16 slots admit 12 entries.
 Growth doubles capacity until at least one quarter of slots remain vacant
 and rebuilds positions from cached hashes.
 
+## Sorted slices
+
+Use `lib/collections/sorted.xlls` for binary search and ordered edits
+without allocation. Supply the same `%SortedCompare(T)` to every operation.
+It takes two `&const T` arguments and returns a signed `i32` below, equal
+to or above zero when the left element sorts before, ties or follows the
+right. Compare unsigned keys directly to avoid subtraction overflow.
+Keep the order consistent and the comparator free of side effects.
+
+Search a sorted `%Slice(&const T)` containing only initialized elements.
+`@sorted.lower_bound(items, key, compare)` returns the first index whose
+element does not precede the key, or the slice length.
+`@sorted.find(items, key, compare)` returns the first equivalent index or
+none. Both take logarithmic time.
+
+Edits take `(storage, len, value, compare)`. Supply a writable `%Slice(T)`
+covering capacity and a separate `&ref i64` holding the unsigned length
+of the initialized, sorted prefix. Keep the length outside the storage.
+All edits reject a length above capacity before searching. Failure and
+duplicate rejection preserve both length and storage.
+
+- `@sorted.insert` inserts before equal keys and returns false on invalid
+  length or full storage.
+- `@sorted.insert_unique` returns `!i1`. Success carries true for insertion
+  or false for an existing key, even at capacity. Invalid length or a
+  missing key without space causes failure.
+- `@sorted.remove` removes the first equivalent element and returns false
+  for invalid length or absence. The old tail lies outside the new prefix.
+
+Use only elements safe to shallow-copy without ownership or destruction
+hooks. An input may alias a live element. Insertion snapshots it before
+shifting. Successful edits can move a linear number of elements. Reacquire
+positions and views at or after the edit and rebuild slices with the new
+length. For protocols requiring canonical input order, validate order and
+duplicates before inserting. Sorted storage cannot prove arrival order.
+
 ## Bounded bit set
 
 Import `%BitSet` and the `@bitset` operations from
