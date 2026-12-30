@@ -1,0 +1,197 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../array.xlls" { @array.reserve }
+&import "../key.xlls" { %Key }
+&import "../memory/heap.xlls" { @heap.release }
+&import "../size.xlls" { @size.add }
+&import "hash_index.xlls" { %HashVacancy, @hash_index.probe, @hash_index.find, @hash_index.publish }
+&import "set.xlls" { %Set, @set.reserve, @set.destroy }
+
+; Start zeroed. The key index length covers both initialized prefixes.
+; Own both arrays and the slots, never the resources referenced by elements.
+%Map = &struct<K, V> { keys: %Set(K), values: ptr(V), cap: i64 }
+%MapView = &struct<K, V> { keys: ptr(&const K), values: ptr(&const V), len: i64 }
+
+; Pair keys and values by position until the next mutation attempt.
+define<K, V> &borrowed %MapView(K, V) @map.view(&const %Map(K, V) ~map) {
+	~view: %MapView(K, V)
+	~view/keys = ~map/keys/data
+	~view/values = ~map/values
+	~view/len = ~map/keys/index/len
+	&ret ~view
+}
+
+; Return a shallow copy. Absence is distinct from a zero or false value.
+define<K: %Key, V> ?V @map.get(&const %Map(K, V) ~map, &const K ~key) {
+	%position = &try @hash_index.find(~map/keys/index, ~map/keys/data, ~key)
+	&ret ~map/values[%position]
+}
+
+; Reserve a total count. Key storage may move before value growth fails.
+; Length and order remain intact. Always reacquire views after a call.
+define<K, V> i1 @map.reserve(&ref(invalidate) %Map(K, V) ~map, i64 %count) {
+	%len = ~map/keys/index/len
+	&if icmp ule i64 %count, %len { &ret true }
+	&try @set.reserve(~map/keys, %count)
+	&ret @array.reserve(~map/values, ~map/cap, %len, &(sub i64 %count, %len))
+}
+
+; Allocate scratch space for a key only on a miss. The value already has
+; its own snapshot at the put call site. Publish only after both writes.
+define<K, V> private i1 @map.append(&ref(invalidate) %Map(K, V) ~map,
+	&const K ~key, &const V ~value, %HashVacancy %miss) {
+	~copy: K = ~key
+	%next = ~map/keys/index/len
+	~count: i64
+	&try @size.add(%next, 1, ~count)
+	&try @map.reserve(~map, ~count)
+	~map/keys/data[%next] = ~copy
+	~map/values[%next] = ~value
+	@hash_index.publish(~map/keys/index, %miss)
+	&ret true
+}
+
+; A hit replaces only the value and succeeds with false.
+define<K: %Key, V> !i1 @map.put(&ref(invalidate) %Map(K, V) ~map, &const K ~key, V ~value) {
+	~miss: %HashVacancy = zeroinitializer
+	&if %position = @hash_index.probe(~map/keys/index, ~map/keys/data, ~key, ~miss) {
+		~map/values[%position] = ~value
+		&ret false
+	}
+	&try @map.append(~map, ~key, ~value, ~miss)
+	&ret true
+}
+
+; No per-element cleanup, including for overwritten values.
+define<K, V> void @map.destroy(&ref(invalidate) %Map(K, V) ~map) {
+	@set.destroy(~map/keys)
+	@heap.release(~map/values)
+	~map/cap = 0
+	&ret
+}
+
+&cfg(test) {
+	&import "../size.xlls" { &Size.Max }
+	&import "../str.xlls" { %Str, @str.hash, @str.equal }
+
+	define private i64 @map.collision(i64 %key) { &ret 15 }
+	define private i1 @map.equal(i64 %a, i64 %b) { &ret icmp eq i64 %a, %b }
+	&impl %Key for i64 { hash = @map.collision, equal = @map.equal }
+	&impl %Key for %Str { hash = @str.hash, equal = @str.equal }
+	%WideValue = &struct { data: <32 x i32> }
+}
+
+&test "collisions and rehash preserve ordered pairs including false" {
+	~map: %Map(i64, i1) = zeroinitializer
+	&defer @map.destroy(~map)
+	~key: i64 = 0
+	&if %absent = ~map.get(~key) { &try false }
+	&while icmp ult i64 ~key, 40 {
+		%added = &try ~map.put(~key, &(icmp ne i64 ~key, 0))
+		&try %added
+		~key = add i64 ~key, 1
+	}
+	&if %missing = ~map.get(~key) { &try false }
+	%view = ~map.view()
+	&try icmp eq i64 %view/len, 40
+	~i: i64 = 0
+	&while icmp ult i64 ~i, %view/len {
+		&try icmp eq i64 %view/keys[~i], ~i
+		%found = &try ~map.get(~i)
+		&try icmp eq i1 %found, &(icmp ne i64 ~i, 0)
+		&try icmp eq i1 %view/values[~i], %found
+		~i = add i64 ~i, 1
+	}
+}
+
+&test "replacement retains the first key backing and position" {
+	~byte: i8 = 65
+	~first: %Str = zeroinitializer
+	~first/data = &addr(~byte)
+	~first/len = 1
+	~other: %Str = &s"A"
+	~second: %Str = &s"B"
+	~map: %Map(%Str, i32) = zeroinitializer
+	&defer @map.destroy(~map)
+	%a = &try ~map.put(~first, 5)
+	&try %a
+	%b = &try ~map.put(~second, 7)
+	&try %b
+	%added = &try ~map.put(~other, 0)
+	&try !%added
+	%zero = &try ~map.get(~first)
+	&try icmp eq i32 %zero, 0
+	%view = ~map.view()
+	&try icmp eq i64 %view/len, 2
+	&try icmp eq ptr %view/keys[0]/data, &addr(~byte)
+	&try icmp eq i32 %view/values[0], 0
+	&try icmp eq ptr %view/keys[1]/data, ~second/data
+	&try icmp eq i32 %view/values[1], 7
+}
+
+&test "aliased arguments survive growth and failed reserve permits retry" {
+	~map: %Map(i64, i64) = zeroinitializer
+	&defer @map.destroy(~map)
+	~key: i64 = 0
+	&while icmp ult i64 ~key, 8 {
+		%added = &try ~map.put(~key, ~key)
+		&try %added
+		~key = add i64 ~key, 1
+	}
+	%captured = &try ~map.put(~map/keys/cap, ~map/cap)
+	&try %captured
+	&try icmp eq i64 ~map/keys/cap, 16
+	&try icmp eq i64 ~map/cap, 16
+	&try !~map.reserve(&Size.Max)
+	%value = &try ~map.get(~key)
+	&try icmp eq i64 %value, 8
+	%view = ~map.view()
+	&try icmp eq i64 %view/len, 9
+	&try icmp eq i64 %view/keys[8], 8
+	&try icmp eq i64 %view/values[8], 8
+	&try ~map.reserve(100)
+	&try ~map.reserve(1)
+	%again = &try ~map.get(~key)
+	&try icmp eq i64 %again, 8
+	~map.destroy()
+	&try icmp eq ptr ~map/values, null
+	&try icmp eq i64 ~map/cap, 0
+	&if %gone = ~map.get(~key) { &try false }
+	%fresh = &try ~map.put(~key, 1)
+	&try %fresh
+}
+
+&test "value growth failure publishes no pair" {
+	~map: %Map(i64, %WideValue) = zeroinitializer
+	&defer @map.destroy(~map)
+	~key: i64 = 1
+	~wide: %WideValue = zeroinitializer
+	&try icmp ugt i64 &alignof(%WideValue), 64
+	&if %unexpected = ~map.put(~key, ~wide) {
+		&try false
+	} &else {
+		%view = ~map.view()
+		&try icmp ne ptr %view/keys, null
+		&try icmp eq ptr %view/values, null
+		&try icmp eq i64 %view/len, 0
+		&if %published = ~map.get(~key) { &try false }
+	}
+}
+
+&test "get copies the descriptor and keeps its borrowed backing" {
+	~map: %Map(i64, %Str) = zeroinitializer
+	&defer @map.destroy(~map)
+	~key: i64 = 1
+	~first: %Str = &s"one"
+	~second: %Str = &s"two"
+	%added = &try ~map.put(~key, ~first)
+	&try %added
+	%copy = &try ~map.get(~key)
+	%new = &try ~map.put(~key, ~second)
+	&try !%new
+	%current = &try ~map.get(~key)
+	&try icmp eq ptr %current/data, ~second/data
+	~map.destroy()
+	&try icmp eq ptr %copy/data, ~first/data
+}
