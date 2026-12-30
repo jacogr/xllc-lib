@@ -10,7 +10,7 @@
 %Reader = &struct { bytes: %Bytes, pos: i64 }
 
 ; Start at the first byte without taking ownership of the input.
-define %Reader @reader.from(%Bytes %bytes) {
+define &borrowed(%bytes/data[]) %Reader @reader.from(%Bytes %bytes) {
 	~reader: %Reader = zeroinitializer
 	~reader/bytes = %bytes
 	&ret ~reader
@@ -28,12 +28,12 @@ define i1 @reader.empty(%Reader %reader) {
 }
 
 ; Check the position and count against the borrowed range without advancing.
-define ?%Bytes @reader.peek(%Reader %reader, i64 %count) {
+define &borrowed(%reader/bytes/data[]) ?%Bytes @reader.peek(%Reader %reader, i64 %count) {
 	&ret &try @slice.sub(%reader/bytes, %reader/pos, %count)
 }
 
 ; The slice check proves pos + count fits before the cursor is changed.
-define ?%Bytes @reader.take(&ref %Reader ~reader, i64 %count) {
+define &borrowed(~reader/bytes/data[]) ?%Bytes @reader.take(&ref %Reader ~reader, i64 %count) {
 	%part = &try @reader.peek(~reader, %count)
 	~reader/pos = add i64 ~reader/pos, %count
 	&ret %part

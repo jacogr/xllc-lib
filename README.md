@@ -72,6 +72,26 @@ same storage. An empty view may have a null pointer.
 - `@slice.sub(view, start, count)` returns an optional slice. An empty
   range at `len` is present. The count must fit in `len - start`.
 
+`@slice.from` declares `&borrowed(%data)`. The pointer supplies the storage.
+A local slice descriptor can safely wrap caller-owned bytes. Inspect the
+constructor and both returns in the [example](tests/inspect/slice.xlls).
+
+```sh
+xllc inspect tests/inspect/slice.xlls --symbol @slice.from --json
+xllc inspect tests/inspect/slice.xlls --symbol @local
+xllc inspect tests/inspect/slice.xlls --symbol @caller
+```
+
+The constructor reports `borrowed_sources: [0]`. Only `@local` reports
+`borrow_escape`. Supply storage from the caller or return independent
+contents to keep the bytes alive.
+
+`@slice.at` and `@slice.sub` declare `&borrowed(%view/data[])`. The final
+`[]` selects the storage behind the pointer. A local copy of the descriptor
+can go out of scope while that storage remains live. These findings are
+advisory. The compiler can lose track of storage through raw pointers or
+calls without a borrowed result contract.
+
 A `%Slice(&const T)` protects its elements through either operation.
 Use `@slice.from<&const i32>` to restrict access to mutable words.
 `%Bytes` in `lib/slice.xlls` aliases `%Slice(&const i8)`. `%Str` in
@@ -110,6 +130,17 @@ This module imports `endian`. Pass the [LLVM binding root](#llvm-fixtures) when 
 starts at byte position zero. Keep the input alive while using the reader
 or any view returned by it. `@reader.remaining` and `@reader.empty` report
 the available input.
+
+`@reader.from` borrows `%bytes/data[]`. On success, `@reader.peek` and
+`@reader.take` borrow the same bytes through `%reader/bytes/data[]` and
+`~reader/bytes/data[]` respectively. The [inspection example](tests/inspect/reader.xlls)
+returns an element of caller storage after advancing a temporary cursor.
+Only `@local.prefix` returns a view into an expired local array.
+
+```sh
+xllc inspect tests/inspect/reader.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @caller.element
+xllc inspect tests/inspect/reader.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @local.prefix
+```
 
 - `@reader.peek(reader, count)` returns a borrowed prefix at the current
   position. `@reader.take(reader, count)` returns the same borrowed range

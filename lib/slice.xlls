@@ -8,7 +8,7 @@
 %Bytes = &alias %Slice(&const i8)
 
 ; The caller supplies a live range of len elements. Empty ranges may use null.
-define<T: &const> %Slice(T) @slice.from(ptr(T) %data, i64 %len) {
+define<T: &const> &borrowed(%data) %Slice(T) @slice.from(ptr(T) %data, i64 %len) {
 	~view: %Slice(T) = zeroinitializer
 	~view/data = %data
 	~view/len = %len
@@ -21,14 +21,14 @@ define<T: &const> i1 @slice.empty(%Slice(T) %view) {
 }
 
 ; Borrow one element with the original access, or report absence.
-define<T: &const> ?ptr(T) @slice.at(%Slice(T) %view, i64 %index) {
+define<T: &const> &borrowed(%view/data[]) ?ptr(T) @slice.at(%Slice(T) %view, i64 %index) {
 	; Reject the end and all larger unsigned indices before projecting the address.
 	&if icmp uge i64 %index, %view/len { &ret(none) }
 	&ret &addr(%view/data[%index])
 }
 
 ; Borrow count elements starting at start, including an empty tail at len.
-define<T: &const> ?%Slice(T) @slice.sub(%Slice(T) %view, i64 %start, i64 %count) {
+define<T: &const> &borrowed(%view/data[]) ?%Slice(T) @slice.sub(%Slice(T) %view, i64 %start, i64 %count) {
 	; Subtract only after validating start, so no end offset can wrap.
 	&if icmp ugt i64 %start, %view/len { &ret(none) }
 	%remaining = sub i64 %view/len, %start

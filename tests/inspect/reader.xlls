@@ -1,0 +1,24 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/slice.xlls" { %Bytes, @slice.from, @slice.at, @slice.sub }
+&import "../../lib/reader.xlls" { @reader.from, @reader.take, @reader.peek }
+
+; Local descriptors and cursor all refer to the caller's bytes.
+define ?ptr(&const i8) @caller.element(%Bytes %in) {
+	~copy = %in
+	~view = @slice.from(~copy/data, ~copy/len)
+	~reader = @reader.from(~view)
+	%head = &try @reader.peek(~reader, 1)
+	&try @reader.take(~reader, 1)
+	&ret &try @slice.at(%head, 0)
+}
+
+; Inspection only. The optional prefix still depends on the local array.
+define ?%Bytes @local.prefix() {
+	~data: [4 x i8] = zeroinitializer
+	~view = @slice.from<&const i8>(&addr(~data[0]), 4)
+	%tail = &try @slice.sub(~view, 1, 3)
+	~reader = @reader.from(%tail)
+	&ret &try @reader.take(~reader, 1)
+}
