@@ -2,15 +2,28 @@
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 ; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
 
-&import "../../lib/hashing/keccak.xlls" { @keccak.256 }
-&import "../../lib/slice.xlls" { %Bytes, @slice.from }
+&import "../../lib/hashing/keccak.xlls" { %Keccak256, @keccak.256, @keccak.init, @keccak.update, @keccak.finish }
+&import "../../lib/hashing/digest.xlls" { @digest.parts }
+&import "../../lib/slice.xlls" { %Bytes, @slice.from, @slice.sub }
 &import "../../lib/str.xlls" { @str.equal }
 
 ; Independent answers from OpenSSL 4.0.3 dgst -keccak-256 -binary.
 define private i1 @answer(%Bytes %input, %Bytes %expected) {
 	~out: [32 x i8]
 	@keccak.256(%input, ~out)
-	&ret @str.equal(@slice.from<&const i8>(&addr(~out[0]), 32), %expected)
+	&try @str.equal(@slice.from<&const i8>(&addr(~out[0]), 32), %expected)
+	~state: %Keccak256
+	~chunks: [3 x %Bytes] = zeroinitializer
+	%parts = @slice.from<&const %Bytes>(&addr(~chunks[0]), 3)
+	~cut: i64 = 0
+	; Reuse the state for every split with an empty middle update.
+	&while icmp ule i64 ~cut, %input/len {
+		~chunks[0] = &try(success) @slice.sub(%input, 0, ~cut)
+		~chunks[2] = &try(success) @slice.sub(%input, ~cut, &(sub i64 %input/len, ~cut))
+		&try @str.equal(@digest.parts(~state, %parts), %expected)
+		~cut = add i64 ~cut, 1
+	}
+	&ret true
 }
 
 &test "Original Keccak-256 hashes empty and short messages" {
@@ -44,4 +57,20 @@ define private i1 @answer(%Bytes %input, %Bytes %expected) {
 		&s"\FD\F2\EC\49\E7\49\96\0D\3C\85\21\A0\21\9A\F8\D0\3E\30\E2\B3\BF\19\BD\16\15\0E\E0\EA\F1\33\D6\6E")
 	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 409),
 		&s"\C0\63\1D\A3\AF\D6\8E\64\2F\1A\9E\33\7E\2B\F0\F6\0E\62\40\5A\1D\FF\5F\E7\70\37\97\B6\4D\65\B4\2E")
+}
+
+&test "Keccak consumes each byte before the caller overwrites its scratch" {
+	~state: %Keccak256
+	@keccak.init(~state)
+	~byte: i8
+	%part = @slice.from<&const i8>(&addr(~byte), 1)
+	~i: i64 = 0
+	; Cross two rate boundaries, then leave one byte pending.
+	&while icmp ult i64 ~i, 273 {
+		~byte = trunc i64 ~i to i8
+		@keccak.update(~state, %part)
+		~i = add i64 ~i, 1
+	}
+	~byte = 0
+	&try @str.equal(@keccak.finish(~state), &s"\4F\70\72\89\A9\C3\CC\D0\C4\A5\1F\2F\17\33\9F\5D\D1\71\D3\71\C0\4F\F7\78\3B\73\5B\5B\22\68\2E\AF")
 }

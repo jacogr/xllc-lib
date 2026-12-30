@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use sha2::{Digest, Sha256, Sha512};
+use sha3::{Digest as _, Keccak256};
 use std::slice;
 
 // The driver supplies a readable non-null input, ordered cut points within
@@ -41,3 +42,4 @@ macro_rules! adapters {
 
 adapters!(Sha256, 32, rust256_direct, rust256_stream);
 adapters!(Sha512, 64, rust512_direct, rust512_stream);
+adapters!(Keccak256, 32, keccak_direct, keccak_stream);

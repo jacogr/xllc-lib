@@ -877,7 +877,13 @@ Pass a `%Bytes` input and a writable `[32 x i8]` output. This one-shot
 function uses the original Keccak padding required by JAM. SHA3-256 uses
 a different delimiter and produces a different digest.
 
-The [implementation](https://github.com/jacogr/ragnarox/blob/4adfa45686207a44b48e7107a3972bd3b509e76c/lib/hash/keccak.xlls)
+For [streaming digests](#streaming-digests), import `%Keccak256` and
+`@keccak.init`, `@keccak.update` and `@keccak.finish`, or pass the state
+and a list of spans to `@digest.parts`. The state absorbs complete 136-byte
+blocks as they arrive. You can reuse the input after each update. Copy the
+32-byte result before reusing the state.
+
+The original [implementation](https://github.com/jacogr/ragnarox/blob/4adfa45686207a44b48e7107a3972bd3b509e76c/lib/hash/keccak.xlls)
 and [known answers](https://github.com/jacogr/ragnarox/blob/4adfa45686207a44b48e7107a3972bd3b509e76c/tests/hash/keccak.xlls)
 come from Ragnaröx under MIT OR Apache-2.0.
 
@@ -920,6 +926,7 @@ according to the required result.
 
 | Import under `lib:hashing/` | State | Result | Direct API |
 | --- | --- | --- | --- |
+| `keccak` | `%Keccak256` | 32 bytes | `@keccak.256` |
 | `sha256` | `%Sha256` | 32 bytes | `@sha256` |
 | `sha512` | `%Sha512` | 64 bytes | `@sha512`, `@sha512.parts` |
 | `blake2b` | `%Blake2b256` | 32 bytes | `@blake2b.256` |
@@ -1127,17 +1134,20 @@ ratios mark misses of the strict below-1× target before rounding.
 Each `rounds.txt` row records size, offset, round, calls and total
 nanoseconds in latency column order.
 
-### SHA-256 and SHA-512 comparisons
+### Keccak-256, SHA-256 and SHA-512 comparisons
 
-Run `make bench-sha256` or `make bench-sha512` with
+Run `make bench-keccak`, `make bench-sha256` or `make bench-sha512` with
 `LLVM_BINDINGS_DIR=path/to/bindings/llvm`, Cargo, Python 3 and OpenSSL 3
-development files. Both targets compare XLLC, RustCrypto sha2 and OpenSSL
-EVP in one process. SHA-512 also measures `@sha512.parts`, the helper
-used by Ed25519. Every path must match Python hashlib on aligned and
-offset-one prefixes before timing begins.
+development files. Each target compares XLLC, RustCrypto and OpenSSL EVP
+in one process. SHA-512 also measures `@sha512.parts`, the helper used by
+Ed25519. Before timing, every path must match the reference on aligned and
+offset-one prefixes. The SHA-2 targets use Python hashlib. Keccak requires
+OpenSSL with `openssl dgst -keccak-256` and uses RustCrypto’s `Keccak256`
+from the sha3 crate for the independent comparison.
 
 | Digest | Output | Padding boundaries tested | Paths | Paired rounds |
 | --- | ---: | --- | ---: | ---: |
+| Keccak-256 | 32 bytes | 135–137 and 271–273 bytes | 6 | 24 |
 | SHA-256 | 32 bytes | 55–57 and 119–121 bytes | 6 | 24 |
 | SHA-512 | 64 bytes | 111–113 and 239–241 bytes | 7 | 28 |
 
@@ -1152,7 +1162,7 @@ ARM64 uses compiler defaults. OpenSSL uses its installed dispatch.
 
 After warmup, paired rounds rotate all paths in both directions. Each
 path occupies each timing position four times. See `summary.md` under
-`build/bench/sha256/` or `build/bench/sha512/` for median ns/hash, paired
+`build/bench/keccak/`, `build/bench/sha256/` or `build/bench/sha512/` for median ns/hash, paired
 ratios and object sizes for the standalone module and its benchmark bridge.
 Bold competitor ratios mark results at or above 1× before rounding.
 Each `rounds.txt` row records size, offset, round, calls and total

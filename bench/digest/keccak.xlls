@@ -1,0 +1,25 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/hashing/keccak.xlls" { %Keccak256, @keccak.256 }
+&import "../../lib/hashing/digest.xlls" { @digest.parts }
+&import "../../lib/slice.xlls" { %Bytes, @slice.from }
+&import <llvm:memory> { @llvm.memcpy.p0.p0.i64 }
+
+; All six paths receive the same input, cut positions and separate output.
+define i1 @xllc_direct(ptr(&const i8) %p, i64 %n, i64 %a, i64 %b, &ref [32 x i8] ~out) {
+	@keccak.256(@slice.from<&const i8>(%p, %n), ~out)
+	&ret true
+}
+
+; Copy the borrowed digest before the local state expires.
+define i1 @xllc_stream(ptr(&const i8) %p, i64 %n, i64 %a, i64 %b, &ref [32 x i8] ~out) {
+	~state: %Keccak256
+	~parts: [3 x %Bytes]
+	~parts[0] = @slice.from<&const i8>(%p, %a)
+	~parts[1] = @slice.from<&const i8>(&addr(%p[%a]), &(sub i64 %b, %a))
+	~parts[2] = @slice.from<&const i8>(&addr(%p[%b]), &(sub i64 %n, %b))
+	%digest = @digest.parts(~state, @slice.from<&const %Bytes>(&addr(~parts[0]), 3))
+	@llvm.memcpy.p0.p0.i64(&addr(~out[0]), %digest/data, 32, false)
+	&ret true
+}
