@@ -1,0 +1,130 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../slice.xlls" { %Slice }
+
+&cfg(test) {
+	&import "../slice.xlls" { @slice.from }
+}
+
+; Copies share the caller's writable words. Only the first len bits are members.
+%BitSet = &struct { data: ptr(i64), len: i64 }
+
+; Round up without adding 63 to a possibly maximal count.
+define private i64 @bitset.words(i64 %bits) {
+	%whole = lshr i64 %bits, 6
+	%partial = icmp ne i64 &(and i64 %bits, 63), 0
+	&ret add i64 %whole, &(zext i1 %partial to i64)
+}
+
+; Clear complete storage words, including high padding in the final word.
+define void @bitset.reset(%BitSet %set) {
+	%count = @bitset.words(%set/len)
+	~i: i64 = 0
+	&while icmp ult i64 ~i, %count {
+		%set/data[~i] = 0
+		~i = add i64 ~i, 1
+	}
+	&ret
+}
+
+; Reject short storage before touching it. The caller retains ownership.
+define &borrowed(%words/data[]) ?%BitSet @bitset.from(%Slice(i64) %words, i64 %bits) {
+	&if icmp ugt i64 &(@bitset.words(%bits)), %words/len { &ret(none) }
+	~set: %BitSet = zeroinitializer
+	~set/data = %words/data
+	~set/len = %bits
+	@bitset.reset(~set)
+	&ret ~set
+}
+
+; The low six index bits select a shift from 0 to 63 within one word.
+define private i64 @bitset.mask(i64 %index) {
+	&ret shl i64 1, &(and i64 %index, 63)
+}
+
+; Test membership without reading outside the logical bit range.
+define i1 @bitset.contains(%BitSet %set, i64 %index) {
+	; An empty set may have a null data pointer.
+	&if icmp uge i64 %index, %set/len { &try false }
+	%word = lshr i64 %index, 6
+	%bit = and i64 %set/data[%word], &(@bitset.mask(%index))
+	&ret icmp ne i64 %bit, 0
+}
+
+; Both updates return success for any in-range index, including repeated calls.
+define i1 @bitset.set(%BitSet %set, i64 %index) {
+	; Reject padding bits even when the last word has space.
+	&if icmp uge i64 %index, %set/len { &try false }
+	%word = lshr i64 %index, 6
+	%set/data[%word] = or i64 %set/data[%word], &(@bitset.mask(%index))
+	&ret true
+}
+
+define i1 @bitset.unset(%BitSet %set, i64 %index) {
+	; Check before projecting the word so a failed removal writes nothing.
+	&if icmp uge i64 %index, %set/len { &try false }
+	%word = lshr i64 %index, 6
+	%keep = xor i64 &(@bitset.mask(%index)), -1
+	%set/data[%word] = and i64 %set/data[%word], %keep
+	&ret true
+}
+
+&test "zero bits need no storage" {
+	~empty: %Slice(i64) = zeroinitializer
+	%set = &try @bitset.from(~empty, 0)
+	@bitset.reset(%set)
+	&try !@bitset.contains(%set, 0)
+	&try !@bitset.set(%set, 0)
+	&try !@bitset.unset(%set, 0)
+}
+
+&test "short buffers reject even maximal counts before clearing" {
+	~word: i64 = 42
+	%words = @slice.from(&addr(~word), 1)
+	; Neither failed construction may disturb the original word.
+	&if %short = @bitset.from(%words, 65) { &try false }
+	; Rounding a maximal count must not wrap to zero words.
+	&if %huge = @bitset.from(%words, -1) { &try false }
+	&try icmp eq i64 ~word, 42
+}
+
+&test "63 and 64 bits fit one word with different end indices" {
+	~word: i64 = -1
+	%words = @slice.from(&addr(~word), 1)
+	%small = &try @bitset.from(%words, 63)
+	&try icmp eq i64 ~word, 0
+	&try @bitset.set(%small, 62)
+	&try !@bitset.set(%small, 63)
+	%full = &try @bitset.from(%words, 64)
+	&try !@bitset.contains(%full, 62)
+	&try @bitset.set(%full, 63)
+	&try !@bitset.set(%full, 64)
+	&try icmp eq i64 ~word, -9223372036854775808
+}
+
+&test "65 bits share two words and leave adjacent storage untouched" {
+	~data: [4 x i64] = zeroinitializer
+	~data[0] = 11
+	~data[2] = -1
+	~data[3] = 22
+	%set = &try @bitset.from(@slice.from(&addr(~data[1]), 3), 65)
+	&try @bitset.set(%set, 0)
+	&try @bitset.set(%set, 63)
+	&try @bitset.set(%set, 64)
+	&try @bitset.set(%set, 64)
+	&try !@bitset.set(%set, 65)
+	&try !@bitset.unset(%set, -1)
+	&try !@bitset.contains(%set, 65)
+	&try icmp eq i64 ~data[2], 1
+	&try @bitset.unset(%set, 63)
+	&try @bitset.unset(%set, 63)
+	&try !@bitset.contains(%set, 63)
+	&try @bitset.contains(%set, 64)
+	&try icmp eq i64 ~data[1], 1
+	@bitset.reset(%set)
+	&try icmp eq i64 ~data[1], 0
+	&try icmp eq i64 ~data[2], 0
+	&try icmp eq i64 ~data[0], 11
+	&try icmp eq i64 ~data[3], 22
+}
