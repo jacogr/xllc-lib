@@ -6,14 +6,21 @@ BINDINGS_DIR ?=
 LLVM_BINDINGS_DIR ?=
 export LLVM_BIN
 
-.PHONY: test test-core test-libc test-llvm version
+.PHONY: test test-core test-libc test-llvm test-json-reader version
 test: test-core
 ifneq ($(strip $(BINDINGS_DIR)),)
 test: test-libc
 endif
 ifneq ($(strip $(LLVM_BINDINGS_DIR)),)
 test: test-llvm
+ifneq ($(strip $(BINDINGS_DIR)),)
+test: test-json-reader
 endif
+endif
+
+# The JSON cursor uses the LLVM reader and libc-backed escape storage.
+test-json-reader: version
+	"$(XLLC)" test lib/encoding/json_reader.xlls -I "$(BINDINGS_DIR)" -I "llvm=$(LLVM_BINDINGS_DIR)"
 
 version:
 	"$(XLLC)" --version
