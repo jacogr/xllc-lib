@@ -877,6 +877,23 @@ and [known answers](https://github.com/jacogr/ragnarox/blob/e245c744c489f2f12a2f
 come from Ragnaröx under MIT OR Apache-2.0. The original target guards
 select four parallel mixes on x86-64 and scalar rounds elsewhere.
 
+## BLAKE3
+
+Import `@blake3` from `<lib:hashing/blake3>` with the library and LLVM
+roots above. Pass a borrowed `%Bytes` input and a separate writable
+`[32 x i8]` output. This is the ordinary unkeyed 32-byte hash. Keyed
+hashing, key derivation and extended output are outside this API.
+
+For streaming, initialize `%Blake3`, supply fewer than 2^64 bytes in total
+and finish once. The state retains a 64-byte block and up to 54 subtree
+chaining values in fixed storage. An empty update after a complete
+1024-byte chunk leaves it pending until more input arrives or the root
+is finalized. No CPU-specific flags or heap allocation are required.
+
+The [tests](tests/crypto/blake3.xlls) compare the first 32 bytes of all
+35 unkeyed [published test vectors](https://github.com/BLAKE3-team/BLAKE3/blob/5598db50296ffeb363f7fe37e81c99fa5eb35121/test_vectors/test_vectors.json)
+and exercise the generic caller on either side of chunk boundaries.
+
 ## Streaming digests
 
 Use `lib/hashing/digest.xlls` for one generic operation over borrowed
@@ -888,6 +905,7 @@ according to the required result.
 | `sha256` | `%Sha256` | 32 bytes | `@sha256` |
 | `sha512` | `%Sha512` | 64 bytes | `@sha512`, `@sha512.parts` |
 | `blake2b` | `%Blake2b256` | 32 bytes | `@blake2b.256` |
+| `blake3` | `%Blake3` | 32 bytes | `@blake3` |
 | `fnv1a_digest` | `%Fnv1a64` | 8 little-endian bytes | `@fnv1a64` in `fnv1a` |
 
 FNV-1a is a non-cryptographic hash. Its direct integer function still

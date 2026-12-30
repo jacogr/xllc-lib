@@ -1,0 +1,143 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; First 32 bytes of each unkeyed hash in the BLAKE3 team's test vectors.
+; https://github.com/BLAKE3-team/BLAKE3/blob/5598db50296ffeb363f7fe37e81c99fa5eb35121/test_vectors/test_vectors.json
+&import "../../lib/hashing/blake3.xlls" { %Blake3, @blake3, @blake3.init, @blake3.update, @blake3.finish }
+&import "../../lib/hashing/digest.xlls" { @digest.parts }
+&import "../../lib/slice.xlls" { %Bytes, @slice.from, @slice.sub }
+&import "../../lib/str.xlls" { @str.equal }
+
+%Guarded = &struct { before: i8, bytes: [32 x i8], after: i8 }
+
+; Verify a direct write and the same input in complete 1024-byte chunks
+; with an empty update after each one, including the final chunk.
+define private i1 @answer(ptr(&const i8) %data, i64 %len, %Bytes %expected) {
+	~out: %Guarded
+	~out/before = 21
+	~out/after = 43
+	@blake3(@slice.from<&const i8>(%data, %len), ~out/bytes)
+	&try icmp eq i8 ~out/before, 21
+	&try icmp eq i8 ~out/after, 43
+	&try @str.equal(@slice.from<&const i8>(&addr(~out/bytes[0]), 32), %expected)
+
+	~state: %Blake3
+	@blake3.init(~state)
+	~i: i64 = 0
+	; An exact multiple must finish without starting a new empty chunk.
+	&while icmp ult i64 ~i, %len {
+		%left = sub i64 %len, ~i
+		%n = select i1 &(icmp ult i64 %left, 1024), i64 %left, i64 1024
+		@blake3.update(~state, @slice.from<&const i8>(&addr(%data[~i]), %n))
+		@blake3.update(~state, zeroinitializer)
+		~i = add i64 ~i, %n
+	}
+	&ret @str.equal(@blake3.finish(~state), %expected)
+}
+
+&test "published BLAKE3 answers from zero through 100 chunks" {
+	~input: [102401 x i8]
+	%data = &addr(~input[1])
+	~i: i64 = 0
+	; The published sequence repeats 0 through 250. Start one byte in.
+	&while icmp ult i64 ~i, 102400 {
+		%data[~i] = trunc i64 &(urem i64 ~i, 251) to i8
+		~i = add i64 ~i, 1
+	}
+	&try @answer(null, 0,
+		&s"\AF\13\49\B9\F5\F9\A1\A6\A0\40\4D\EA\36\DC\C9\49\9B\CB\25\C9\AD\C1\12\B7\CC\9A\93\CA\E4\1F\32\62")
+	&try @answer(%data, 1,
+		&s"\2D\3A\DE\DF\F1\1B\61\F1\4C\88\6E\35\AF\A0\36\73\6D\CD\87\A7\4D\27\B5\C1\51\02\25\D0\F5\92\E2\13")
+	&try @answer(%data, 2,
+		&s"\7B\70\15\BB\92\CF\0B\31\80\37\70\2A\6C\DD\81\DE\E4\12\24\F7\34\68\4C\2C\12\2C\D6\35\9C\B1\EE\63")
+	&try @answer(%data, 3,
+		&s"\E1\BE\4D\7A\8A\B5\56\0A\A4\19\9E\EA\33\98\49\BA\8E\29\3D\55\CA\0A\81\00\67\26\D1\84\51\9E\64\7F")
+	&try @answer(%data, 4,
+		&s"\F3\0F\5A\B2\8F\E0\47\90\40\37\F7\7B\6D\A4\FE\A1\E2\72\41\C5\D1\32\63\8D\8B\ED\CE\9D\40\49\4F\32")
+	&try @answer(%data, 5,
+		&s"\B4\0B\44\DF\D9\7E\7A\84\A9\96\A9\1A\F8\B8\51\88\C6\6C\12\69\40\BA\7A\AD\2E\7A\E6\B3\85\40\2A\A2")
+	&try @answer(%data, 6,
+		&s"\06\C4\E8\FF\B6\87\2F\AD\96\F9\AA\CA\5E\EE\15\53\EB\62\AE\D0\AD\71\98\CE\F4\2E\87\F6\A6\16\C8\44")
+	&try @answer(%data, 7,
+		&s"\3F\87\70\F3\87\FA\AD\08\FA\A9\D8\41\4E\9F\44\9A\C6\8E\6F\F0\41\7F\67\3F\60\2A\64\6A\89\14\19\FE")
+	&try @answer(%data, 8,
+		&s"\23\51\20\7D\04\FC\16\AD\E4\3C\CA\B0\86\00\93\9C\7C\1F\A7\0A\5C\0A\AC\A7\60\63\D0\4C\32\28\EA\EB")
+	&try @answer(%data, 63,
+		&s"\E9\BC\37\A5\94\DA\AD\83\BE\94\70\DF\7F\7B\37\98\29\7C\3D\83\4C\E8\0B\A8\5D\6E\20\76\27\B7\DB\7B")
+	&try @answer(%data, 64,
+		&s"\4E\ED\71\41\EA\4A\5C\D4\B7\88\60\6B\D2\3F\46\E2\12\AF\9C\AC\EB\AC\DC\7D\1F\4C\6D\C7\F2\51\1B\98")
+	&try @answer(%data, 65,
+		&s"\DE\1E\5F\A0\BE\70\DF\6D\2B\E8\FF\FD\0E\99\CE\AA\8E\B6\E8\C9\3A\63\F2\D8\D1\C3\0E\CB\6B\26\3D\EE")
+	&try @answer(%data, 127,
+		&s"\D8\12\93\FD\A8\63\F0\08\C0\9E\92\FC\38\2A\81\F5\A0\B4\A1\25\1C\BA\16\34\01\6A\0F\86\A6\BD\64\0D")
+	&try @answer(%data, 128,
+		&s"\F1\7E\57\05\64\B2\65\78\C3\3B\B7\F4\46\43\F5\39\62\4B\05\DF\1A\76\C8\1F\30\AC\D5\48\C4\4B\45\EF")
+	&try @answer(%data, 129,
+		&s"\68\3A\AA\E9\F3\C5\BA\37\EA\AF\07\2A\ED\0F\9E\30\BA\C0\86\51\37\BA\E6\8B\1F\DE\4C\A2\AE\BD\CB\12")
+	&try @answer(%data, 1023,
+		&s"\10\10\89\70\EE\DA\3E\B9\32\BA\AC\14\28\C7\A2\16\3B\0E\92\4C\9A\9E\25\B3\5B\BA\72\B2\8F\70\BD\11")
+	&try @answer(%data, 1024,
+		&s"\42\21\47\39\F0\95\A4\06\F3\FC\83\DE\B8\89\74\4A\C0\0D\F8\31\C1\0D\AA\55\18\9B\5D\12\1C\85\5A\F7")
+	&try @answer(%data, 1025,
+		&s"\D0\02\78\AE\47\EB\27\B3\4F\AE\CF\67\B4\FE\26\3F\82\D5\41\29\16\C1\FF\D9\7C\8C\B7\FB\81\4B\84\44")
+	&try @answer(%data, 2048,
+		&s"\E7\76\B6\02\8C\7C\D2\2A\4D\0B\A1\82\A8\BF\62\20\5D\2E\F5\76\46\7E\83\8E\D6\F2\52\9B\85\FB\A2\4A")
+	&try @answer(%data, 2049,
+		&s"\5F\4D\72\F4\0D\7A\5F\82\B1\5C\A2\B2\E4\4B\1D\E3\C2\EF\86\C4\26\C9\5C\1A\F0\B6\87\95\22\56\30\30")
+	&try @answer(%data, 3072,
+		&s"\B9\8C\B0\FF\36\23\BE\03\32\6B\37\3D\E6\B9\09\52\18\51\3E\64\F1\EE\2E\DD\25\25\C7\AD\1E\5C\FF\D2")
+	&try @answer(%data, 3073,
+		&s"\71\24\B4\95\01\01\2F\81\CC\7F\11\CA\06\9E\C9\22\6C\EC\B8\A2\C8\50\CF\E6\44\E3\27\D2\2D\3E\1C\D3")
+	&try @answer(%data, 4096,
+		&s"\01\50\94\01\3F\57\A5\27\7B\59\D8\47\5C\05\01\04\2C\0B\64\2E\53\1B\0A\1C\8F\58\D2\16\32\29\E9\69")
+	&try @answer(%data, 4097,
+		&s"\9B\40\52\B3\8F\1C\5F\C8\B1\F9\FF\7A\C7\B2\7C\D2\42\48\7B\3D\89\0D\15\C9\6A\1C\25\B8\AA\0F\B9\95")
+	&try @answer(%data, 5120,
+		&s"\9C\AD\C1\5F\ED\8B\5D\85\45\62\B2\6A\95\36\D9\70\7C\AD\ED\A9\B1\43\97\8F\31\9A\B3\42\30\53\58\33")
+	&try @answer(%data, 5121,
+		&s"\62\8B\D2\CB\20\04\69\4A\DA\AB\7B\BD\77\8A\25\DF\25\C4\7B\9D\41\55\A5\5F\8F\BD\79\F2\FE\15\4C\FF")
+	&try @answer(%data, 6144,
+		&s"\3E\2E\5B\74\E0\48\F3\AD\D6\D2\1F\AA\B3\F8\3A\A4\4D\3B\22\78\AF\B8\3B\80\B3\C3\51\64\EB\EC\A2\05")
+	&try @answer(%data, 6145,
+		&s"\F1\32\3A\86\31\44\6C\C5\05\36\A9\F7\05\EE\5C\B6\19\42\4D\46\88\7F\3C\37\6C\69\5B\70\E0\F0\50\7F")
+	&try @answer(%data, 7168,
+		&s"\61\DA\95\7E\C2\49\9A\95\D6\B8\02\3E\2B\0E\60\4E\C7\F6\B5\0E\80\A9\67\8B\89\D2\62\8E\99\AD\A7\7A")
+	&try @answer(%data, 7169,
+		&s"\A0\03\FC\7A\51\75\4A\9B\3C\7F\AE\03\67\AB\3D\78\2D\CC\F2\88\55\A0\3D\43\5F\8C\FE\74\60\5E\78\17")
+	&try @answer(%data, 8192,
+		&s"\AA\E7\92\48\4C\8E\FE\4F\19\E2\CA\7D\37\1D\8C\46\7F\FB\10\74\8D\8A\5A\1A\E5\79\94\8F\71\8A\2A\63")
+	&try @answer(%data, 8193,
+		&s"\BA\B6\C0\9C\B8\CE\8C\F4\59\26\13\98\D2\E7\AE\F3\57\00\BF\48\81\16\CE\B9\4A\36\D0\F5\F1\B7\BC\3B")
+	&try @answer(%data, 16384,
+		&s"\F8\75\D6\64\6D\E2\89\85\64\6F\34\EE\13\BE\9A\57\6F\D5\15\F7\6B\5B\0A\26\BB\32\47\35\04\1D\DD\E4")
+	&try @answer(%data, 31744,
+		&s"\62\B6\96\0E\1A\44\BC\C1\EB\1A\61\1A\8D\62\35\B6\B4\B7\8F\32\E7\AB\C4\FB\4C\6C\DC\CE\94\89\5C\47")
+	&try @answer(%data, 102400,
+		&s"\BC\3E\3D\41\A1\14\6B\06\9A\BF\FA\D3\C0\D4\48\60\CF\66\43\90\AF\CE\4D\96\61\F7\90\2E\79\43\E0\85")
+}
+
+&test "generic BLAKE3 splits around two chunk boundaries and reuses the state" {
+	~input: [2049 x i8]
+	~i: i64 = 0
+	; Distinct chunk contents make the sibling order observable.
+	&while icmp ult i64 ~i, 2049 {
+		~input[~i] = trunc i64 &(urem i64 ~i, 251) to i8
+		~i = add i64 ~i, 1
+	}
+	%all = @slice.from<&const i8>(&addr(~input[0]), 2049)
+	~expected: [32 x i8]
+	@blake3(%all, ~expected)
+	~state: %Blake3
+	~spans: [4 x %Bytes] = zeroinitializer
+	%parts = @slice.from<&const %Bytes>(&addr(~spans[0]), 4)
+	~cuts: [6 x i64] = [i64 1023, i64 1024, i64 1025, i64 2047, i64 2048, i64 2049]
+	~i = 0
+	; Include an empty update between spans and another before finish.
+	&while icmp ult i64 ~i, 6 {
+		%cut = ~cuts[~i]
+		~spans[0] = &try @slice.sub(%all, 0, %cut)
+		~spans[2] = &try @slice.sub(%all, %cut, &(sub i64 2049, %cut))
+		&try @str.equal(@digest.parts(~state, %parts), @slice.from<&const i8>(&addr(~expected[0]), 32))
+		~i = add i64 ~i, 1
+	}
+}
