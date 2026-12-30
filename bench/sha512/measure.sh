@@ -38,3 +38,6 @@ clang -O3 "${extra[@]}" "$src/compare.c" "$out/bridge.o" "$out/release/libxllc_b
 	echo '~~~'
 	echo
 } | tee "$out/summary.md"
+
+# Trial only. Keep the matched comparisons separate from the standard report.
+python3 -u "$src/trial.py" | tee "$out/trial.log"
