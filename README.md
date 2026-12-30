@@ -577,6 +577,41 @@ Both modules use caller storage without allocation or a trailing NUL.
   starts the digits in the range `[index, 20)`. Zero writes one digit
   at index 19. Earlier bytes remain unchanged.
 
+## Shared hash index
+
+Import `%HashIndex`, `%HashVacancy` and the operations below from
+[`lib/collections/hash_index.xlls`](lib/collections/hash_index.xlls) with libc
+bindings. Start with a zeroed index. It owns only the slots. The caller
+owns a dense array of `index.len` initialized keys in insertion order.
+Keep stored keys and any borrowed backing live and immutable. Equal keys
+must have equal hashes under the same [key implementation](#looking-up-integer-keys).
+
+- `@hash_index.find(index, keys, key)` borrows the key and returns its
+  zero-based dense position as `?i64`. Pass the base pointer of the keys.
+  Linear probing wraps and compares full keys on each hash match.
+- For insertion, use `@hash_index.probe(index, keys, key, vacancy)` instead.
+  Supply a separate zeroed `%HashVacancy` local. A hit returns the original
+  position immediately. Skip reservation and publication on this path.
+- On a miss, the vacancy holds the hash, slot and capacity by value. Copy
+  any input that aliases movable storage before growing any buffer. A shallow
+  copy of a descriptor still needs independent, stable backing.
+- `@hash_index.reserve(index, count)` takes a total entry count. Reserve at
+  least `index.len + 1` for the index and secure all dense storage before
+  committing a miss. Failure preserves the index. Successful growth can
+  relocate slots even if later work fails. Reacquire addresses after growth.
+- Write the new key at the old `index.len`, then call
+  `@hash_index.publish(index, vacancy)` exactly once. This unchecked step
+  increments the length without allocating or reading keys. Only reservation
+  may change the index between probe and publication. Discard the vacancy
+  if another entry is published or the index is destroyed.
+- `@hash_index.destroy(index)` frees slots and restores the zero state.
+  Release the dense keys and their backing separately. There is no deletion.
+
+Each 16-byte slot holds a cached hash and a dense position plus one. Zero
+in the position field marks a vacancy. The first 16 slots admit 12 entries.
+Growth doubles capacity until at least one quarter of slots remain vacant
+and rebuilds positions from cached hashes.
+
 ## Borrowed string index
 
 Import `%Index` and its operations from `lib/collections/index.xlls` with
