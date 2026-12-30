@@ -1,0 +1,65 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+&import "../../lib/hashing/blake2b.xlls" { @blake2b.256 }
+&import "../../lib/slice.xlls" { %Bytes, @slice.from }
+&import "../../lib/str.xlls" { @str.equal }
+
+%GuardedDigest = &struct { before: i8, bytes: [32 x i8], after: i8 }
+
+; Independent answers from Python hashlib.blake2b(message, digest_size=32).
+define private i1 @answer(%Bytes %input, %Bytes %expected) {
+	~out: %GuardedDigest
+	~out/before = 91
+	~out/after = 73
+	@blake2b.256(%input, ~out/bytes)
+	&try icmp eq i8 ~out/before, 91
+	&try icmp eq i8 ~out/after, 73
+	&ret @str.equal(@slice.from<&const i8>(&addr(~out/bytes[0]), 32), %expected)
+}
+
+&test "Blake2b configures 32 bytes before hashing empty and short messages" {
+	~empty: %Bytes = zeroinitializer
+	&try @answer(~empty,
+		&s"\0E\57\51\C0\26\E5\43\B2\E8\AB\2E\B0\60\99\DA\A1\D1\E5\DF\47\77\8F\77\87\FA\AB\45\CD\F1\2F\E3\A8")
+	&try @answer(&s"abc",
+		&s"\BD\DD\81\3C\63\42\39\72\31\71\EF\3F\EE\98\57\9B\94\96\4E\3B\B1\CB\3E\42\72\62\C8\C0\68\D5\23\19")
+	; The first half of hashlib.blake2b(b"abc").digest() uses a different parameter block.
+	&try !@answer(&s"abc",
+		&s"\BA\80\A5\3F\98\1C\4D\0D\6A\27\97\B6\9F\12\F6\E9\4C\21\2F\14\68\5A\C4\B7\4B\12\BB\6F\DB\FF\A2\D1")
+}
+
+&test "Blake2b counts unaligned input across full and partial final blocks" {
+	~data: [387 x i8]
+	~data[0] = 77
+	~data[386] = 53
+	~i: i64 = 0
+	; Hash prefixes of bytes(i % 256 for i in range(385)) at offset one.
+	&while icmp ult i64 ~i, 385 {
+		~data[&(add i64 ~i, 1)] = trunc i64 ~i to i8
+		~i = add i64 ~i, 1
+	}
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 127),
+		&s"\F2\FE\67\FF\34\2E\21\B8\F4\5E\8F\2E\0B\CD\1D\92\43\24\5D\50\EE\6C\78\04\2E\9C\49\13\88\79\1C\72")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 128),
+		&s"\C3\58\2F\71\EB\B2\BE\66\FA\5D\D7\50\F8\0B\AA\E9\75\54\F3\B0\15\66\3C\8B\E3\77\CF\CB\24\88\C1\D1")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 129),
+		&s"\F7\F3\C4\6B\A2\56\4F\F4\C4\C1\62\DA\1F\5B\60\5F\9F\1C\4A\A6\A2\06\52\A9\F9\A3\37\C1\A2\F5\B9\C9")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 255),
+		&s"\1D\08\50\EE\9B\CA\0A\BC\96\01\E9\DE\AB\E1\41\8F\ED\EC\2F\B6\AC\41\50\BD\53\02\D2\43\0F\9B\E9\43")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 256),
+		&s"\39\A7\EB\9F\ED\C1\9A\AB\C8\34\25\C6\75\5D\D9\0E\6F\9D\0C\80\49\64\A1\F4\AA\EE\A3\B9\FB\59\98\35")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 257),
+		&s"\45\F7\F0\84\C3\0B\AC\7C\BA\E2\E1\96\3B\C6\E6\B0\D8\CB\22\7A\12\92\7E\97\FB\94\1D\28\8F\B1\F9\A3")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 385),
+		&s"\AC\D9\85\EF\B6\33\6A\99\25\4C\25\6F\4A\93\F6\7D\31\7E\F7\D3\00\3E\C0\FC\4C\E0\EF\EF\C3\4B\13\77")
+	&try icmp eq i8 ~data[0], 77
+	&try icmp eq i8 ~data[386], 53
+	~i = 0
+	; Every call must leave the entire borrowed input intact.
+	&while icmp ult i64 ~i, 385 {
+		&try icmp eq i8 ~data[&(add i64 ~i, 1)], &(trunc i64 ~i to i8)
+		~i = add i64 ~i, 1
+	}
+}

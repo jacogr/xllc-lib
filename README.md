@@ -862,6 +862,20 @@ inputs only. See [target selection and source notices](lib/crypto/README.md).
 For SHA-512 alone, import `@sha512` from `<lib:hashing/sha512>`.
 Pass a `%Bytes` input and a writable `[64 x i8]` output.
 
+## BLAKE2b-256
+
+With the same library and LLVM roots, import `@blake2b.256` from
+`<lib:hashing/blake2b>`. Pass a borrowed `%Bytes` input and a separate
+writable `[32 x i8]` output. An empty input may use a null pointer.
+The function accepts unaligned input, writes all 32 bytes and retains
+no references. It configures unkeyed BLAKE2b for a 32-byte digest.
+Truncating a 64-byte digest gives a different result.
+
+The [implementation](https://github.com/jacogr/ragnarox/blob/e245c744c489f2f12a2f0cdf440dad3fd10e5caf/lib/hash/blake2b.xlls)
+and [known answers](https://github.com/jacogr/ragnarox/blob/e245c744c489f2f12a2f0cdf440dad3fd10e5caf/tests/hash/blake2b.xlls)
+come from Ragnaröx under MIT OR Apache-2.0. The original target guards
+select four parallel mixes on x86-64 and scalar rounds elsewhere.
+
 ## Run the fixtures
 
 Install a [published xllc nightly](https://github.com/jacogr/xllc/releases/tag/nightly)

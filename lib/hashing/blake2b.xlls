@@ -1,0 +1,209 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+; Gray Paper v0.8.1 notation.tex, cryptography. RFC 7693 sections 2 and 3.
+&import "../slice.xlls" { %Bytes }
+&import "../endian.xlls" { @load.le64, @store.le64 }
+
+; The fixed scalar schedule also covers targets without native four-lane vectors.
+&cfg(arch != "x86_64") {
+	&import <llvm:bit> { @llvm.fshr.i64 }
+
+	; G mixes four distinct lanes with two scheduled words modulo 2^64.
+	define private void @blake2b.mix(&ref i64 ~a, &ref i64 ~b, &ref i64 ~c, &ref i64 ~d, i64 %x, i64 %y) {
+		~a = add i64 &(add i64 ~a, ~b), %x
+		%p = xor i64 ~d, ~a
+		~d = @llvm.fshr.i64(%p, %p, 32)
+		~c = add i64 ~c, ~d
+		%q = xor i64 ~b, ~c
+		~b = @llvm.fshr.i64(%q, %q, 24)
+		~a = add i64 &(add i64 ~a, ~b), %y
+		%r = xor i64 ~d, ~a
+		~d = @llvm.fshr.i64(%r, %r, 16)
+		~c = add i64 ~c, ~d
+		%s = xor i64 ~b, ~c
+		~b = @llvm.fshr.i64(%s, %s, 63)
+		ret void
+	}
+
+	; Mix four columns followed by four diagonals.
+	define private void @blake2b.round(&ref [16 x i64] ~v, &const [16 x i64] ~m,
+			i64 %i0, i64 %i1, i64 %i2, i64 %i3, i64 %i4, i64 %i5, i64 %i6, i64 %i7,
+			i64 %i8, i64 %i9, i64 %i10, i64 %i11, i64 %i12, i64 %i13, i64 %i14, i64 %i15) alwaysinline {
+		@blake2b.mix(~v[0], ~v[4], ~v[8], ~v[12], ~m[%i0], ~m[%i1])
+		@blake2b.mix(~v[1], ~v[5], ~v[9], ~v[13], ~m[%i2], ~m[%i3])
+		@blake2b.mix(~v[2], ~v[6], ~v[10], ~v[14], ~m[%i4], ~m[%i5])
+		@blake2b.mix(~v[3], ~v[7], ~v[11], ~v[15], ~m[%i6], ~m[%i7])
+		@blake2b.mix(~v[0], ~v[5], ~v[10], ~v[15], ~m[%i8], ~m[%i9])
+		@blake2b.mix(~v[1], ~v[6], ~v[11], ~v[12], ~m[%i10], ~m[%i11])
+		@blake2b.mix(~v[2], ~v[7], ~v[8], ~v[13], ~m[%i12], ~m[%i13])
+		@blake2b.mix(~v[3], ~v[4], ~v[9], ~v[14], ~m[%i14], ~m[%i15])
+		ret void
+	}
+}
+
+; The project targets x86-64-v3. Each vector holds one row of the G matrix.
+&cfg(arch = "x86_64") {
+	; Construct a row from four little-endian message or state words.
+	define private <4 x i64> @blake2b.pack(i64 %a, i64 %b, i64 %c, i64 %d) alwaysinline {
+		%u = insertelement <4 x i64> poison, i64 %a, i32 0
+		%v = insertelement <4 x i64> %u, i64 %b, i32 1
+		%w = insertelement <4 x i64> %v, i64 %c, i32 2
+		%r = insertelement <4 x i64> %w, i64 %d, i32 3
+		&ret %r
+	}
+
+	; All four RFC 7693 G functions of one half-round, with wrapping addition.
+	define private void @blake2b.mix(&ref <4 x i64> ~a, &ref <4 x i64> ~b, &ref <4 x i64> ~c,
+			&ref <4 x i64> ~d, <4 x i64> %x, <4 x i64> %y) alwaysinline {
+		~a = add <4 x i64> &(add <4 x i64> ~a, ~b), %x
+		%p = xor <4 x i64> ~d, ~a
+		~d = or <4 x i64> &(lshr <4 x i64> %p, <i64 32, i64 32, i64 32, i64 32>),
+			&(shl <4 x i64> %p, <i64 32, i64 32, i64 32, i64 32>)
+		~c = add <4 x i64> ~c, ~d
+		%q = xor <4 x i64> ~b, ~c
+		~b = or <4 x i64> &(lshr <4 x i64> %q, <i64 24, i64 24, i64 24, i64 24>),
+			&(shl <4 x i64> %q, <i64 40, i64 40, i64 40, i64 40>)
+		~a = add <4 x i64> &(add <4 x i64> ~a, ~b), %y
+		%r = xor <4 x i64> ~d, ~a
+		~d = or <4 x i64> &(lshr <4 x i64> %r, <i64 16, i64 16, i64 16, i64 16>),
+			&(shl <4 x i64> %r, <i64 48, i64 48, i64 48, i64 48>)
+		~c = add <4 x i64> ~c, ~d
+		%s = xor <4 x i64> ~b, ~c
+		~b = or <4 x i64> &(lshr <4 x i64> %s, <i64 63, i64 63, i64 63, i64 63>),
+			&(shl <4 x i64> %s, <i64 1, i64 1, i64 1, i64 1>)
+		ret void
+	}
+
+	; Keep B stationary. Lanes 0 through 3 perform diagonal mixes 3, 0, 1, 2.
+	define private void @blake2b.round(&ref [4 x <4 x i64>] ~v, &const [16 x i64] ~m,
+			i64 %i0, i64 %i1, i64 %i2, i64 %i3, i64 %i4, i64 %i5, i64 %i6, i64 %i7,
+			i64 %i8, i64 %i9, i64 %i10, i64 %i11, i64 %i12, i64 %i13, i64 %i14, i64 %i15) alwaysinline {
+		%columns.x = @blake2b.pack(~m[%i0], ~m[%i2], ~m[%i4], ~m[%i6])
+		%columns.y = @blake2b.pack(~m[%i1], ~m[%i3], ~m[%i5], ~m[%i7])
+		@blake2b.mix(~v[0], ~v[1], ~v[2], ~v[3], %columns.x, %columns.y)
+		; Align the diagonals.
+		~v[0] = shufflevector <4 x i64> ~v[0], <4 x i64> poison, <4 x i32> <i32 3, i32 0, i32 1, i32 2>
+		~v[2] = shufflevector <4 x i64> ~v[2], <4 x i64> poison, <4 x i32> <i32 1, i32 2, i32 3, i32 0>
+		~v[3] = shufflevector <4 x i64> ~v[3], <4 x i64> poison, <4 x i32> <i32 2, i32 3, i32 0, i32 1>
+		%diagonals.x = @blake2b.pack(~m[%i14], ~m[%i8], ~m[%i10], ~m[%i12])
+		%diagonals.y = @blake2b.pack(~m[%i15], ~m[%i9], ~m[%i11], ~m[%i13])
+		@blake2b.mix(~v[0], ~v[1], ~v[2], ~v[3], %diagonals.x, %diagonals.y)
+		; Restore column order for the next round and final fold.
+		~v[0] = shufflevector <4 x i64> ~v[0], <4 x i64> poison, <4 x i32> <i32 1, i32 2, i32 3, i32 0>
+		~v[2] = shufflevector <4 x i64> ~v[2], <4 x i64> poison, <4 x i32> <i32 3, i32 0, i32 1, i32 2>
+		~v[3] = shufflevector <4 x i64> ~v[3], <4 x i64> poison, <4 x i32> <i32 2, i32 3, i32 0, i32 1>
+		ret void
+	}
+}
+
+; Every input fits a single unsigned 64-bit byte count, so the high counter is zero.
+define private void @blake2b.compress(&ref [8 x i64] ~h, &const [8 x i64] ~iv,
+	ptr(&const i8) %block, i64 %count, i1 %last) alwaysinline {
+	~m: [16 x i64]
+	~i: i64 = 0
+	; Decode even unaligned blocks as little-endian words.
+	&while icmp ult i64 ~i, 16 {
+		~m[~i] = @load.le64(&addr(%block[&(mul i64 ~i, 8)]))
+		~i = add i64 ~i, 1
+	}
+
+	; Scalar state keeps the RFC word numbering.
+	&cfg(arch != "x86_64") {
+		~v: [16 x i64]
+		~i = 0
+		; Initialize both halves before applying the counter and final flag.
+		&while icmp ult i64 ~i, 8 {
+			~v[~i] = ~h[~i]
+			~v[&(add i64 ~i, 8)] = ~iv[~i]
+			~i = add i64 ~i, 1
+		}
+		~v[12] = xor i64 ~v[12], %count
+		~v[14] = xor i64 ~v[14], &(sext i1 %last to i64)
+	}
+
+	; In row D, the low counter and final flag occupy lanes zero and two.
+	&cfg(arch = "x86_64") {
+		~v: [4 x <4 x i64>]
+		~v[0] = @blake2b.pack(~h[0], ~h[1], ~h[2], ~h[3])
+		~v[1] = @blake2b.pack(~h[4], ~h[5], ~h[6], ~h[7])
+		~v[2] = @blake2b.pack(~iv[0], ~iv[1], ~iv[2], ~iv[3])
+		%lo = xor i64 ~iv[4], %count
+		%flag = xor i64 ~iv[6], &(sext i1 %last to i64)
+		~v[3] = @blake2b.pack(%lo, ~iv[5], %flag, ~iv[7])
+	}
+
+	; RFC 7693 section 2.7. Rounds 10 and 11 repeat the first two permutations.
+	@blake2b.round(~v, ~m,  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15)
+	@blake2b.round(~v, ~m, 14, 10,  4,  8,  9, 15, 13,  6,  1, 12,  0,  2, 11,  7,  5,  3)
+	@blake2b.round(~v, ~m, 11,  8, 12,  0,  5,  2, 15, 13, 10, 14,  3,  6,  7,  1,  9,  4)
+	@blake2b.round(~v, ~m,  7,  9,  3,  1, 13, 12, 11, 14,  2,  6,  5, 10,  4,  0, 15,  8)
+	@blake2b.round(~v, ~m,  9,  0,  5,  7,  2,  4, 10, 15, 14,  1, 11, 12,  6,  8,  3, 13)
+	@blake2b.round(~v, ~m,  2, 12,  6, 10,  0, 11,  8,  3,  4, 13,  7,  5, 15, 14,  1,  9)
+	@blake2b.round(~v, ~m, 12,  5,  1, 15, 14, 13,  4, 10,  0,  7,  6,  3,  9,  2,  8, 11)
+	@blake2b.round(~v, ~m, 13, 11,  7, 14, 12,  1,  3,  9,  5,  0, 15,  4,  8,  6,  2, 10)
+	@blake2b.round(~v, ~m,  6, 15, 14,  9, 11,  3,  0,  8, 12,  2, 13,  7,  1,  4, 10,  5)
+	@blake2b.round(~v, ~m, 10,  2,  8,  4,  7,  6,  1,  5, 15, 11,  9, 14,  3, 12, 13,  0)
+	@blake2b.round(~v, ~m,  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15)
+	@blake2b.round(~v, ~m, 14, 10,  4,  8,  9, 15, 13,  6,  1, 12,  0,  2, 11,  7,  5,  3)
+
+	; Fold scalar words at matching positions in the two halves.
+	&cfg(arch != "x86_64") {
+		~i = 0
+		; Fold both halves into the chaining value.
+		&while icmp ult i64 ~i, 8 {
+			~h[~i] = xor i64 ~h[~i], &(xor i64 ~v[~i], ~v[&(add i64 ~i, 8)])
+			~i = add i64 ~i, 1
+		}
+	}
+
+	; Fold matching rows and extract their lanes in original word order.
+	&cfg(arch = "x86_64") {
+		%half0 = xor <4 x i64> ~v[0], ~v[2]
+		~h[0] = xor i64 ~h[0], &(extractelement <4 x i64> %half0, i32 0)
+		~h[1] = xor i64 ~h[1], &(extractelement <4 x i64> %half0, i32 1)
+		~h[2] = xor i64 ~h[2], &(extractelement <4 x i64> %half0, i32 2)
+		~h[3] = xor i64 ~h[3], &(extractelement <4 x i64> %half0, i32 3)
+		%half1 = xor <4 x i64> ~v[1], ~v[3]
+		~h[4] = xor i64 ~h[4], &(extractelement <4 x i64> %half1, i32 0)
+		~h[5] = xor i64 ~h[5], &(extractelement <4 x i64> %half1, i32 1)
+		~h[6] = xor i64 ~h[6], &(extractelement <4 x i64> %half1, i32 2)
+		~h[7] = xor i64 ~h[7], &(extractelement <4 x i64> %half1, i32 3)
+	}
+	ret void
+}
+
+; Borrow the message and fill the caller's separate 32-byte digest.
+define void @blake2b.256(%Bytes %input, &ref [32 x i8] ~out) {
+	~iv: [8 x i64] = [
+		i64 u0x6A09E667F3BCC908, i64 u0xBB67AE8584CAA73B, i64 u0x3C6EF372FE94F82B, i64 u0xA54FF53A5F1D36F1,
+		i64 u0x510E527FADE682D1, i64 u0x9B05688C2B3E6C1F, i64 u0x1F83D9ABFB41BD6B, i64 u0x5BE0CD19137E2179
+	]
+	~h: [8 x i64] = ~iv
+	; Digest length 32, no key, fanout and depth one.
+	~h[0] = xor i64 ~h[0], u0x01010020
+	~used: i64 = 0
+	; Keep the last full block for finalization at exact multiples of 128.
+	&while icmp ugt i64 &(sub i64 %input/len, ~used), 128 {
+		%end = add i64 ~used, 128
+		@blake2b.compress(~h, ~iv, &addr(%input/data[~used]), %end, false)
+		~used = %end
+	}
+	~tail: [128 x i8] = zeroinitializer
+	~i: i64 = 0
+	; Empty input compresses a single all-zero block with count zero.
+	&while icmp ult i64 ~used, %input/len {
+		~tail[~i] = %input/data[~used]
+		~used = add i64 ~used, 1
+		~i = add i64 ~i, 1
+	}
+	@blake2b.compress(~h, ~iv, &addr(~tail[0]), %input/len, true)
+	~i = 0
+	; Emit the four low words in message byte order.
+	&while icmp ult i64 ~i, 4 {
+		@store.le64(&addr(~out[&(mul i64 ~i, 8)]), ~h[~i])
+		~i = add i64 ~i, 1
+	}
+	ret void
+}
