@@ -1,0 +1,107 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+&import "../endian.xlls" { @load.be64 }
+&include "sha512constants.xlls"
+
+; ARM round pairing follows RustCrypto sha2 0.11.3. See LICENSE-RustCrypto.
+; Copyright (c) 2016-2026 The RustCrypto Project Developers.
+declare <2 x i64> @llvm.aarch64.crypto.sha512h(<2 x i64>, <2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.aarch64.crypto.sha512h2(<2 x i64>, <2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.aarch64.crypto.sha512su0(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.aarch64.crypto.sha512su1(<2 x i64>, <2 x i64>, <2 x i64>)
+
+; Keep neighboring words in increasing lane order.
+define private <2 x i64> @sha512.pair(i64 %a, i64 %b) alwaysinline {
+	%u = insertelement <2 x i64> poison, i64 %a, i32 0
+	%v = insertelement <2 x i64> %u, i64 %b, i32 1
+	&ret %v
+}
+
+; Form the crossing pair from adjacent registers.
+define private <2 x i64> @sha512.join(<2 x i64> %a, <2 x i64> %b) alwaysinline {
+	%v = shufflevector <2 x i64> %a, <2 x i64> %b, <2 x i32> <i32 1, i32 2>
+	&ret %v
+}
+
+; SHA512H consumes the two round sums in reversed lane order.
+define private void @sha512.pairround(&ref <2 x i64> ~a, &ref <2 x i64> ~b,
+		&ref <2 x i64> ~c, &ref <2 x i64> ~d, <2 x i64> %kw) alwaysinline {
+	%rev = shufflevector <2 x i64> %kw, <2 x i64> poison, <2 x i32> <i32 1, i32 0>
+	%sum = add <2 x i64> ~d, %rev
+	%tmp = @llvm.aarch64.crypto.sha512h(%sum, @sha512.join(~c, ~d), @sha512.join(~b, ~c))
+	~d = @llvm.aarch64.crypto.sha512h2(%tmp, ~b, ~a)
+	~b = add <2 x i64> ~b, %tmp
+	ret void
+}
+
+; Keep the optional instructions inside one non-inlined target-specific function.
+define internal void @sha512.compress(&ref [8 x i64] ~h, ptr(&const i8) %block) noinline {
+	~q0: <2 x i64> = @sha512.pair(~h[0], ~h[1])
+	~q1: <2 x i64> = @sha512.pair(~h[2], ~h[3])
+	~q2: <2 x i64> = @sha512.pair(~h[4], ~h[5])
+	~q3: <2 x i64> = @sha512.pair(~h[6], ~h[7])
+	~w0: <2 x i64> = @sha512.pair(@load.be64(&addr(%block[0])), @load.be64(&addr(%block[8])))
+	~w1: <2 x i64> = @sha512.pair(@load.be64(&addr(%block[16])), @load.be64(&addr(%block[24])))
+	~w2: <2 x i64> = @sha512.pair(@load.be64(&addr(%block[32])), @load.be64(&addr(%block[40])))
+	~w3: <2 x i64> = @sha512.pair(@load.be64(&addr(%block[48])), @load.be64(&addr(%block[56])))
+	~w4: <2 x i64> = @sha512.pair(@load.be64(&addr(%block[64])), @load.be64(&addr(%block[72])))
+	~w5: <2 x i64> = @sha512.pair(@load.be64(&addr(%block[80])), @load.be64(&addr(%block[88])))
+	~w6: <2 x i64> = @sha512.pair(@load.be64(&addr(%block[96])), @load.be64(&addr(%block[104])))
+	~w7: <2 x i64> = @sha512.pair(@load.be64(&addr(%block[112])), @load.be64(&addr(%block[120])))
+	%k0: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 0
+	@sha512.pairround(~q0, ~q1, ~q2, ~q3, &(add <2 x i64> ~w0, &(@sha512.pair(%k0[0], %k0[1]))))
+	%k2: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 2
+	@sha512.pairround(~q3, ~q0, ~q1, ~q2, &(add <2 x i64> ~w1, &(@sha512.pair(%k2[0], %k2[1]))))
+	%k4: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 4
+	@sha512.pairround(~q2, ~q3, ~q0, ~q1, &(add <2 x i64> ~w2, &(@sha512.pair(%k4[0], %k4[1]))))
+	%k6: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 6
+	@sha512.pairround(~q1, ~q2, ~q3, ~q0, &(add <2 x i64> ~w3, &(@sha512.pair(%k6[0], %k6[1]))))
+	%k8: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 8
+	@sha512.pairround(~q0, ~q1, ~q2, ~q3, &(add <2 x i64> ~w4, &(@sha512.pair(%k8[0], %k8[1]))))
+	%k10: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 10
+	@sha512.pairround(~q3, ~q0, ~q1, ~q2, &(add <2 x i64> ~w5, &(@sha512.pair(%k10[0], %k10[1]))))
+	%k12: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 12
+	@sha512.pairround(~q2, ~q3, ~q0, ~q1, &(add <2 x i64> ~w6, &(@sha512.pair(%k12[0], %k12[1]))))
+	%k14: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 14
+	@sha512.pairround(~q1, ~q2, ~q3, ~q0, &(add <2 x i64> ~w7, &(@sha512.pair(%k14[0], %k14[1]))))
+	~i: i64 = 16
+	; Advance sixteen rounds at a time so both the state and schedule indices wrap.
+	&while icmp ult i64 ~i, 80 {
+		~w0 = @llvm.aarch64.crypto.sha512su1(@llvm.aarch64.crypto.sha512su0(~w0, ~w1), ~w7, @sha512.join(~w4, ~w5))
+		%k16: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 0)
+		@sha512.pairround(~q0, ~q1, ~q2, ~q3, &(add <2 x i64> ~w0, &(@sha512.pair(%k16[0], %k16[1]))))
+		~w1 = @llvm.aarch64.crypto.sha512su1(@llvm.aarch64.crypto.sha512su0(~w1, ~w2), ~w0, @sha512.join(~w5, ~w6))
+		%k18: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 2)
+		@sha512.pairround(~q3, ~q0, ~q1, ~q2, &(add <2 x i64> ~w1, &(@sha512.pair(%k18[0], %k18[1]))))
+		~w2 = @llvm.aarch64.crypto.sha512su1(@llvm.aarch64.crypto.sha512su0(~w2, ~w3), ~w1, @sha512.join(~w6, ~w7))
+		%k20: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 4)
+		@sha512.pairround(~q2, ~q3, ~q0, ~q1, &(add <2 x i64> ~w2, &(@sha512.pair(%k20[0], %k20[1]))))
+		~w3 = @llvm.aarch64.crypto.sha512su1(@llvm.aarch64.crypto.sha512su0(~w3, ~w4), ~w2, @sha512.join(~w7, ~w0))
+		%k22: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 6)
+		@sha512.pairround(~q1, ~q2, ~q3, ~q0, &(add <2 x i64> ~w3, &(@sha512.pair(%k22[0], %k22[1]))))
+		~w4 = @llvm.aarch64.crypto.sha512su1(@llvm.aarch64.crypto.sha512su0(~w4, ~w5), ~w3, @sha512.join(~w0, ~w1))
+		%k24: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 8)
+		@sha512.pairround(~q0, ~q1, ~q2, ~q3, &(add <2 x i64> ~w4, &(@sha512.pair(%k24[0], %k24[1]))))
+		~w5 = @llvm.aarch64.crypto.sha512su1(@llvm.aarch64.crypto.sha512su0(~w5, ~w6), ~w4, @sha512.join(~w1, ~w2))
+		%k26: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 10)
+		@sha512.pairround(~q3, ~q0, ~q1, ~q2, &(add <2 x i64> ~w5, &(@sha512.pair(%k26[0], %k26[1]))))
+		~w6 = @llvm.aarch64.crypto.sha512su1(@llvm.aarch64.crypto.sha512su0(~w6, ~w7), ~w5, @sha512.join(~w2, ~w3))
+		%k28: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 12)
+		@sha512.pairround(~q2, ~q3, ~q0, ~q1, &(add <2 x i64> ~w6, &(@sha512.pair(%k28[0], %k28[1]))))
+		~w7 = @llvm.aarch64.crypto.sha512su1(@llvm.aarch64.crypto.sha512su0(~w7, ~w0), ~w6, @sha512.join(~w3, ~w4))
+		%k30: ptr(&const i64) = getelementptr [80 x i64], ptr @sha512.k, i64 0, i64 &(add i64 ~i, 14)
+		@sha512.pairround(~q1, ~q2, ~q3, ~q0, &(add <2 x i64> ~w7, &(@sha512.pair(%k30[0], %k30[1]))))
+		~i = add i64 ~i, 16
+	}
+	~h[0] = add i64 ~h[0], &(extractelement <2 x i64> ~q0, i32 0)
+	~h[1] = add i64 ~h[1], &(extractelement <2 x i64> ~q0, i32 1)
+	~h[2] = add i64 ~h[2], &(extractelement <2 x i64> ~q1, i32 0)
+	~h[3] = add i64 ~h[3], &(extractelement <2 x i64> ~q1, i32 1)
+	~h[4] = add i64 ~h[4], &(extractelement <2 x i64> ~q2, i32 0)
+	~h[5] = add i64 ~h[5], &(extractelement <2 x i64> ~q2, i32 1)
+	~h[6] = add i64 ~h[6], &(extractelement <2 x i64> ~q3, i32 0)
+	~h[7] = add i64 ~h[7], &(extractelement <2 x i64> ~q3, i32 1)
+	ret void
+}
