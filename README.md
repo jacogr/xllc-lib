@@ -885,6 +885,7 @@ according to the required result.
 
 | Import under `lib:hashing/` | State | Result | Direct API |
 | --- | --- | --- | --- |
+| `sha256` | `%Sha256` | 32 bytes | `@sha256` |
 | `sha512` | `%Sha512` | 64 bytes | `@sha512`, `@sha512.parts` |
 | `blake2b` | `%Blake2b256` | 32 bytes | `@blake2b.256` |
 | `fnv1a_digest` | `%Fnv1a64` | 8 little-endian bytes | `@fnv1a64` in `fnv1a` |
@@ -918,7 +919,11 @@ input only for the call. Input bytes and span descriptors must be
 disjoint from the state.
 Empty updates add no bytes. BLAKE2b retains the last full block until
 another byte arrives or the digest is finished. Its total byte count must
-fit in `i64` interpreted as unsigned. SHA-512 requires fewer than 2^128 bits.
+fit in `i64` interpreted as unsigned. SHA-256 requires fewer than 2^64 bits
+and SHA-512 requires fewer than 2^128 bits. Both return big-endian words.
+
+For one-shot SHA-256, import `@sha256` from `<lib:hashing/sha256>` and
+pass a `%Bytes` input and a mutable `[32 x i8]` output. No defines are required.
 
 The result of `finish` is a read-only view into the state. Copy the
 bytes before reusing or dropping the state. Every method invalidates
