@@ -35,10 +35,21 @@ for mode in baseline candidate; do
     llvm-objcopy --keep-global-symbol=xllc_verify "$obj" "$out/$mode.local.o"
 done
 llvm-objcopy --redefine-sym=xllc_verify=candidate_verify "$out/candidate.local.o" "$out/renamed.o"
-clang -O3 "$out/paired.c" "$src/openssl.c" "$out/baseline.local.o" "$out/renamed.o" \
-    "$out/release/libxllc_bench_zebra.a" -lcrypto -ldl -lpthread -lm -o "$out/paired"
+# Check the stock three-engine layout on this exact host too. Moving the
+# Rust archive when adding another verifier can change the reference time.
+link() {
+    local program=$1
+    shift
+    clang -O3 "$@" "$out/release/libxllc_bench_zebra.a" -lcrypto -ldl -lpthread -lm -o "$out/$program"
+    echo "layout $program"
+    llvm-nm -n "$out/$program" | grep -E ' (xllc_verify|candidate_verify|zebra_verify|ed25519.point.joint)$'
+    "$out/$program" | tee "$out/$program.txt"
+}
+echo 'bytes round baseline zebra openssl (us/call)'
+link stock "$src/compare.c" "$src/openssl.c" "$out/baseline.o"
 echo 'bytes round baseline zebra openssl candidate (us/call)'
-"$out/paired" | tee "$out/paired.txt"
+link paired "$out/paired.c" "$src/openssl.c" "$out/baseline.local.o" "$out/renamed.o"
+link reversed "$out/paired.c" "$src/openssl.c" "$out/renamed.o" "$out/baseline.local.o"
 for opt in 0 3; do
     "$XLLC" test "$out/tests/crypto" -I "llvm=$LLVM_BINDINGS_DIR" -O"$opt"
 done

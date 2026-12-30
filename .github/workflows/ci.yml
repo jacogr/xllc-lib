@@ -136,7 +136,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux-x86_64]
-        trial: [1, 2, 3]
+        trial: [1, 2, 3, 4]
     env:
       LLVM_BIN: /usr/lib/llvm-21/bin
     steps:
