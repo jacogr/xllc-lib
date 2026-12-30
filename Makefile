@@ -75,6 +75,13 @@ test-llvm: version
 	"$(XLLC)" test tests/crypto -O0 -I "llvm=$(LLVM_BINDINGS_DIR)"
 	"$(XLLC)" test tests/crypto -O3 -I "llvm=$(LLVM_BINDINGS_DIR)"
 	@mkdir -p build/llvm
+	@set -e; while read -r symbol expected; do \
+		case "$$symbol" in '#'*) continue ;; esac; \
+		out=build/llvm/digest.$$symbol; \
+		"$(XLLC)" inspect tests/inspect/digest.xlls -I "llvm=$(LLVM_BINDINGS_DIR)" --symbol "@$$symbol" > "$$out"; \
+		found=$$(sed -n 's/.*finding\[\([^]]*\)\].*/\1/p' "$$out"); \
+		test "$${found:-none}" = "$$expected" || { echo "@$$symbol expected $$expected"; cat "$$out"; exit 1; }; \
+	done < tests/inspect/digest.codes
 	$(call run_tests,tests/llvm,build/llvm,-I "llvm=$(LLVM_BINDINGS_DIR)")
 	$(call run_denied,tests/llvm,build/llvm,-I "llvm=$(LLVM_BINDINGS_DIR)")
 

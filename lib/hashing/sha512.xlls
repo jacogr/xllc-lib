@@ -177,6 +177,7 @@ define private void @sha512.compress(&ref [8 x i64] ~h, ptr(&const i8) %block) {
 	ret void
 }
 
+; Reset the byte count and install the eight initial words.
 define void @sha512.init(&ref(invalidate) %Sha512 ~state) {
 	~state = zeroinitializer
 	~state/h = [
@@ -216,6 +217,7 @@ define void @sha512.update(&ref(invalidate) %Sha512 ~state, %Bytes %part) {
 	ret void
 }
 
+; Complete the last block or two with the full message length.
 define private void @sha512.pad(&ref %Sha512 ~state) {
 	~used: i64 = and i64 &(trunc i128 ~state/bytes to i64), 127
 	~state/block[~used] = u0x80
@@ -242,6 +244,7 @@ define private void @sha512.pad(&ref %Sha512 ~state) {
 	&ret
 }
 
+; Serialize the final words to a caller buffer or the reusable block.
 define private void @sha512.write(&const [8 x i64] ~h, ptr(i8) %out) {
 	~i: i64 = 0
 	; Output all eight words in big-endian order.

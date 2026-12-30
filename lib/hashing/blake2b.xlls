@@ -206,25 +206,27 @@ define void @blake2b.update(&ref(invalidate) %Blake2b256 ~state, %Bytes %part) {
 	~i: i64 = 0
 	; An empty update must leave even a full pending block intact.
 	&while icmp ult i64 ~i, %part/len {
+		%left = sub i64 %part/len, ~i
+		~block: ptr(&const i8)
 		; Another byte proves the buffered block cannot be the last.
 		&if icmp eq i64 ~state/used, 128 {
-			~state/count = add i64 ~state/count, 128
-			@blake2b.compress(~state/h, ~iv, &addr(~state/block[0]), ~state/count, false)
+			~block = &addr(~state/block[0])
 			~state/used = 0
-		}
-		%left = sub i64 %part/len, ~i
 		; Read complete non-final blocks directly from the input.
-		&if and i1 &(icmp eq i64 ~state/used, 0), &(icmp ugt i64 %left, 128) {
-			~state/count = add i64 ~state/count, 128
-			@blake2b.compress(~state/h, ~iv, &addr(%part/data[~i]), ~state/count, false)
+		} &else &if and i1 &(icmp eq i64 ~state/used, 0), &(icmp ugt i64 %left, 128) {
+			~block = &addr(%part/data[~i])
 			~i = add i64 ~i, 128
+		; Accumulate the pending block until another byte arrives.
 		} &else {
 			%room = sub i64 128, ~state/used
 			%n = select i1 &(icmp ult i64 %left, %room), i64 %left, i64 %room
 			@llvm.memcpy.p0.p0.i64(&addr(~state/block[~state/used]), &addr(%part/data[~i]), %n, false)
 			~state/used = add i64 ~state/used, %n
 			~i = add i64 ~i, %n
+			&continue
 		}
+		~state/count = add i64 ~state/count, 128
+		@blake2b.compress(~state/h, ~iv, ~block, ~state/count, false)
 	}
 	&ret
 }

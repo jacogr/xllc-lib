@@ -1,0 +1,58 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; Inspection only. The invalid uses below must never be executed.
+&import "../../lib/slice.xlls" { %Bytes }
+&import "../../lib/hashing/digest.xlls" { %Digest, @digest.parts }
+&import "../../lib/hashing/sha512.xlls" { %Sha512, @sha512.init }
+
+; A returned view cannot outlive this local state.
+define %Bytes @escape() {
+	~state: %Sha512
+	&ret @digest.parts(~state, zeroinitializer)
+}
+
+; A new update ends the prior result guarantee.
+define<D: %Digest> i8 @update_stale(&ref D ~state, %Bytes %part) {
+	%view = @digest.parts(~state, zeroinitializer)
+	~state.update(%part)
+	&ret %view/data[0]
+}
+
+; Reinitialization invalidates the borrowed bytes.
+define<D: %Digest> i8 @init_stale(&ref D ~state) {
+	%view = @digest.parts(~state, zeroinitializer)
+	~state.init()
+	&ret %view/data[0]
+}
+
+; A repeated finish also writes the state-backed result.
+define<D: %Digest> i8 @finish_stale(&ref D ~state) {
+	%view = @digest.parts(~state, zeroinitializer)
+	%next = ~state.finish()
+	&ret %view/data[0]
+}
+
+; A wrapper that starts a new digest must invalidate the old view too.
+define<D: %Digest> i8 @parts_stale(&ref D ~state) {
+	%view = @digest.parts(~state, zeroinitializer)
+	%next = @digest.parts(~state, zeroinitializer)
+	&ret %view/data[0]
+}
+
+; The same rule applies to a concrete SHA-512 call.
+define i8 @reset() {
+	~state: %Sha512
+	%view = @digest.parts(~state, zeroinitializer)
+	@sha512.init(~state)
+	&ret %view/data[0]
+}
+
+; Keep the independent byte and acquire a fresh result after mutation.
+define<D: %Digest> i8 @fresh(&ref D ~state) {
+	%view = @digest.parts(~state, zeroinitializer)
+	%copy = %view/data[0]
+	~state.init()
+	%next = @digest.parts(~state, zeroinitializer)
+	&ret xor i8 %copy, %next/data[0]
+}

@@ -1,0 +1,70 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/hashing/digest.xlls" { @digest.parts }
+&import "../../lib/hashing/blake2b.xlls" { %Blake2b256, @blake2b.256 }
+&import "../../lib/hashing/sha512.xlls" { %Sha512, @sha512 }
+&import "../../lib/hashing/fnv1a.xlls" { @fnv1a64 }
+&import "../../lib/hashing/fnv1a_digest.xlls" { %Fnv1a64 }
+&import "../../lib/slice.xlls" { %Slice, %Bytes, @slice.from, @slice.sub }
+&import "../../lib/str.xlls" { @str.equal }
+&import "../../lib/endian.xlls" { @load.le64 }
+
+; Use identical input spans for all three algorithms. The byte arrays
+; holding the one-shot answers are independent of every streaming state.
+define private i1 @splits(%Bytes %input) {
+	~sha: %Sha512
+	~blake: %Blake2b256
+	~fnv: %Fnv1a64
+	~wide: [64 x i8]
+	~short: [32 x i8]
+	@sha512(%input, ~wide)
+	@blake2b.256(%input, ~short)
+	%integer = @fnv1a64(%input/data, %input/len)
+	~spans: [5 x %Bytes] = zeroinitializer
+	%parts = @slice.from<&const %Bytes>(&addr(~spans[0]), 5)
+	~cut: i64 = 0
+	; Empty updates surround each chunk, even after an exact final block.
+	&while icmp ule i64 ~cut, %input/len {
+		~spans[1] = &try(success) @slice.sub(%input, 0, ~cut)
+		~spans[3] = &try(success) @slice.sub(%input, ~cut, &(sub i64 %input/len, ~cut))
+		&try @str.equal(@digest.parts(~sha, %parts), @slice.from<&const i8>(&addr(~wide[0]), 64))
+		&try @str.equal(@digest.parts(~blake, %parts), @slice.from<&const i8>(&addr(~short[0]), 32))
+		%bytes = @digest.parts(~fnv, %parts)
+		&try icmp eq i64 %bytes/len, 8
+		&try icmp eq i64 &(@load.le64(%bytes/data)), %integer
+		~cut = add i64 ~cut, 1
+	}
+	&ret true
+}
+
+&test "all splits agree with one-shot digests across padding and block boundaries" {
+	~empty: %Bytes = zeroinitializer
+	&try @splits(~empty)
+	&try @splits(&s"abc")
+	~data: [386 x i8]
+	~i: i64 = 0
+	; Offset one tests unaligned loads, including across successive full blocks.
+	&while icmp ult i64 ~i, 385 {
+		~data[&(add i64 ~i, 1)] = trunc i64 ~i to i8
+		~i = add i64 ~i, 1
+	}
+	~lengths: [10 x i64] = [i64 111, i64 112, i64 113, i64 127, i64 128, i64 129, i64 255, i64 256, i64 257, i64 385]
+	~i = 0
+	; Reuse the same input prefix for every split of a given length.
+	&while icmp ult i64 ~i, 10 {
+		&try @splits(@slice.from<&const i8>(&addr(~data[1]), ~lengths[~i]))
+		~i = add i64 ~i, 1
+	}
+}
+
+&test "FNV-1a returns the little-endian offset basis and foobar answer" {
+	~state: %Fnv1a64
+	~none: %Slice(&const %Bytes) = zeroinitializer
+	&try @str.equal(@digest.parts(~state, ~none), &s"\25\23\22\84\E4\9C\F2\CB")
+	~pair: [2 x %Bytes] = zeroinitializer
+	~pair[0] = &s"foo"
+	~pair[1] = &s"bar"
+	%parts = @slice.from<&const %Bytes>(&addr(~pair[0]), 2)
+	&try @str.equal(@digest.parts(~state, %parts), &s"\E8\67\39\F7\71\41\94\85")
+}
