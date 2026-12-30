@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 
 typedef unsigned char Byte;
@@ -22,7 +23,10 @@ static bool native(const Byte *key, const Byte *sig, const Byte *msg, size_t n) 
 
 // Require a successful verification, including raw EVP key setup.
 static bool openssl(const Byte *key, const Byte *sig, const Byte *msg, size_t n) {
-	return openssl_verify(key, sig, msg, n) == 1;
+	int result = openssl_verify(key, sig, msg, n);
+	// An EVP error cannot count as a successful negative control.
+	if (result < 0) exit(4);
+	return result == 1;
 }
 
 // Construct reproducible public fixtures outside the timing loop.

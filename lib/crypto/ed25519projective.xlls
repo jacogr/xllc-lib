@@ -16,7 +16,7 @@
 %Ed25519.Projective = &struct { x: %Ed25519.Field, y: %Ed25519.Field, z: %Ed25519.Field }
 
 ; Completed coordinates represent (X/Z, Y/T). Carry only three products between bits.
-define private %Ed25519.Projective @ed25519.window.project(&const %Ed25519.Completed ~p) {
+define private %Ed25519.Projective @ed25519.window.project(&const %Ed25519.Completed ~p) alwaysinline {
 	~q: %Ed25519.Projective
 	~q/x = @ed25519.fe.mul(~p/x, ~p/t)
 	~q/y = @ed25519.fe.mul(~p/y, ~p/z)
@@ -25,7 +25,7 @@ define private %Ed25519.Projective @ed25519.window.project(&const %Ed25519.Compl
 }
 
 ; Mixed addition and the final result also require the extended T coordinate.
-define private %Ed25519.Point @ed25519.extend(&const %Ed25519.Completed ~p) {
+define private %Ed25519.Point @ed25519.extend(&const %Ed25519.Completed ~p) alwaysinline {
 	~v: %Ed25519.Projective = @ed25519.window.project(~p)
 	~q: %Ed25519.Point
 	~q/x = ~v/x
@@ -36,7 +36,7 @@ define private %Ed25519.Point @ed25519.extend(&const %Ed25519.Completed ~p) {
 }
 
 ; Projective doubling uses four field squares.
-define private %Ed25519.Completed @ed25519.double(&const %Ed25519.Projective ~p) {
+define private %Ed25519.Completed @ed25519.double(&const %Ed25519.Projective ~p) alwaysinline {
 	~xx: %Ed25519.Field = @ed25519.fe.square(~p/x)
 	~yy: %Ed25519.Field = @ed25519.fe.square(~p/y)
 	~zz: %Ed25519.Field = @ed25519.fe.square(~p/z)
@@ -52,7 +52,7 @@ define private %Ed25519.Completed @ed25519.double(&const %Ed25519.Projective ~p)
 }
 
 ; Negating a Niels point exchanges its first two coordinates and negates 2dT.
-define private %Ed25519.Completed @ed25519.mixed(&const %Ed25519.Point ~p, &const %Ed25519.Niels ~q, i1 %negative, i1 %affine) {
+define private %Ed25519.Completed @ed25519.mixed(&const %Ed25519.Point ~p, &const %Ed25519.Niels ~q, i1 %negative, i1 %affine) alwaysinline {
 	~pp: %Ed25519.Field = @ed25519.fe.add(~p/y, ~p/x)
 	~mm: %Ed25519.Field = @ed25519.fe.sub(~p/y, ~p/x)
 	~tt: %Ed25519.Field = @ed25519.fe.mul(~p/t, ~q/t2d)
