@@ -950,6 +950,13 @@ and SHA-512 requires fewer than 2^128 bits. Both return big-endian words.
 For one-shot SHA-256, import `@sha256` from `<lib:hashing/sha256>` and
 pass a `%Bytes` input and a mutable `[32 x i8]` output. No defines are required.
 
+On Darwin ARM64, both one-shot and streaming SHA-256 require the Apple M1
+instruction baseline, including ARM SHA-256. Keep that baseline when
+compiling saved LLVM IR or bitcode. Overrides such as `-mcpu=generic`
+and `-mcpu=apple-m1+nosha2` are unsupported and can fail during backend
+instruction selection. Other supported targets, including Linux ARM64,
+use the portable compressor.
+
 The result of `finish` is a read-only view into the state. Copy the
 bytes before reusing or dropping the state. Every method invalidates
 older views, including an empty update. Treat state fields as private.
