@@ -30,6 +30,7 @@ else
 		RUSTFLAGS="-C target-cpu=x86-64-v3"
 	fi
 fi
+source bench/linux-arm64.sh
 cargo build --manifest-path "$src/Cargo.toml" --target-dir "$out" --release --locked
 "$XLLC" build --no-config "$src/$name.xlls" -I "llvm=$LLVM_BINDINGS_DIR" -O3 "${opts[@]}" -o "$out/bridge.o"
 "$XLLC" build --no-config "lib/hashing/$name.xlls" -I "llvm=$LLVM_BINDINGS_DIR" -O3 "${opts[@]}" -o "$out/$name.o"

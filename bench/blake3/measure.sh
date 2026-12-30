@@ -24,6 +24,7 @@ if [[ $(uname -m) == x86_64 ]]; then
 	extra+=(-march=x86-64-v3 -mtune=generic)
 	RUSTFLAGS="-C target-cpu=x86-64-v3"
 fi
+source bench/linux-arm64.sh
 cargo build --manifest-path "$src/Cargo.toml" --target-dir "$out" --release --locked
 # Both upstream implementations come from the same locked crate.
 c=$(cargo metadata --manifest-path "$src/Cargo.toml" --format-version 1 --offline --locked |

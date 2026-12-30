@@ -22,6 +22,10 @@ else
 		opts+=(--clang-arg=-march=x86-64-v3 --clang-arg=-mtune=generic)
 	fi
 fi
+if [[ $(uname -s) == Linux && $(uname -m) == aarch64 ]]; then
+	unset CARGO_ENCODED_RUSTFLAGS RUSTFLAGS
+fi
+source bench/linux-arm64.sh
 cargo build --manifest-path "$src/Cargo.toml" --target-dir "$out" --release --locked
 "$XLLC" build --no-config "$src/bridge.xlls" -I "llvm=$LLVM_BINDINGS_DIR" -O3 "${opts[@]}" -o "$out/verify.o"
 clang -O3 "${extra[@]}" "$src/compare.c" "$src/openssl.c" "$out/verify.o" "$out/release/libxllc_bench_zebra.a" -lcrypto -ldl -lpthread -lm -o "$out/compare"
