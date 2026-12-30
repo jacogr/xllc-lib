@@ -1,0 +1,247 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../key.xlls" { %Key }
+&import "../memory/heap.xlls" { @heap.zero, @heap.release }
+&import "../size.xlls" { @size.add }
+
+; Only the slots are owned. Zero encoded position marks a vacancy, so hash
+; zero and dense position zero are both usable. Start with a zeroed index.
+%HashSlot = &struct { hash: i64, encoded: i64 }
+%HashIndex = &struct { data: ptr(%HashSlot), len: i64, cap: i64 }
+
+; A miss retains no address into the caller's keys or the slot allocation.
+%HashVacancy = &struct { hash: i64, slot: i64, cap: i64 }
+
+; The caller supplies len initialized keys in dense position order. Keep
+; their hashes and equality stable. Only absence writes the vacancy.
+define<K: %Key> ?i64 @hash_index.probe(&const %HashIndex ~index, ptr(&const K) %keys, &const K ~key, &ref %HashVacancy ~vacancy) {
+	%hash = ~key.hash()
+	~slot: i64 = 0
+	; An empty allocation has no mask or slots to read.
+	&if icmp ne i64 ~index/cap, 0 {
+		%mask = sub i64 ~index/cap, 1
+		~slot = and i64 %hash, %mask
+		; No deletions and spare capacity guarantee a terminating vacancy.
+		&while icmp ne i64 ~index/data[~slot]/encoded, 0 {
+			; A matching hash still requires full equality in the key domain.
+			&if icmp eq i64 ~index/data[~slot]/hash, %hash {
+				%pos = sub i64 ~index/data[~slot]/encoded, 1
+				&if %Key::equal(~key, %keys[%pos]) { &ret %pos }
+			}
+			~slot = and i64 &(add i64 ~slot, 1), %mask
+		}
+	}
+	~vacancy/hash = %hash
+	~vacancy/slot = ~slot
+	~vacancy/cap = ~index/cap
+	&ret(none)
+}
+
+; Read-only lookup needs no reservation or caller scratch space.
+define<K: %Key> ?i64 @hash_index.find(&const %HashIndex ~index, ptr(&const K) %keys, &const K ~key) {
+	~vacancy: %HashVacancy = zeroinitializer
+	&ret &try @hash_index.probe(~index, %keys, ~key, ~vacancy)
+}
+
+; Rehashing known distinct entries requires neither keys nor trait calls.
+define private i64 @hash_index.empty(ptr(%HashSlot) %data, i64 %cap, i64 %hash) {
+	%mask = sub i64 %cap, 1
+	~slot: i64 = and i64 %hash, %mask
+	&while icmp ne i64 %data[~slot]/encoded, 0 {
+		~slot = and i64 &(add i64 ~slot, 1), %mask
+	}
+	&ret ~slot
+}
+
+; Reserve a total count at up to three quarters load. On failure all
+; existing positions and the slot allocation remain unchanged.
+define i1 @hash_index.reserve(&ref %HashIndex ~index, i64 %count) {
+	&if icmp eq i64 %count, 0 { &ret true }
+	~cap: i64 = ~index/cap
+	&if icmp eq i64 ~cap, 0 { ~cap = 16 }
+	; Subtract a quarter instead of multiplying the requested count.
+	&while icmp ugt i64 %count, &(sub i64 ~cap, &(lshr i64 ~cap, 2)) {
+		&try @size.add(~cap, ~cap, ~cap)
+	}
+	&if icmp eq i64 ~cap, ~index/cap { &ret true }
+	~data: ptr(%HashSlot) = null
+	&try @heap.zero(~data, ~cap)
+	~i: i64 = 0
+	; Rebuild from cached hashes before releasing the previous slots.
+	&while icmp ult i64 ~i, ~index/cap {
+		%entry = ~index/data[~i]
+		&if icmp ne i64 %entry/encoded, 0 {
+			%slot = @hash_index.empty(~data, ~cap, %entry/hash)
+			~data[%slot] = %entry
+		}
+		~i = add i64 ~i, 1
+	}
+	@heap.release(~index/data)
+	~index/data = ~data
+	~index/cap = ~cap
+	&ret true
+}
+
+; Publish one miss exactly once after reserving len + 1 and initializing
+; the key at len. Only reserve may intervene between probe and publication.
+define void @hash_index.publish(&ref %HashIndex ~index, %HashVacancy %vacancy) {
+	~slot: i64 = %vacancy/slot
+	; Growth changed the mask, but absence and the hash remain valid.
+	&if icmp ne i64 ~index/cap, %vacancy/cap {
+		~slot = @hash_index.empty(~index/data, ~index/cap, %vacancy/hash)
+	}
+	%next = add i64 ~index/len, 1
+	~index/data[~slot]/hash = %vacancy/hash
+	~index/data[~slot]/encoded = %next
+	~index/len = %next
+	&ret
+}
+
+; Dense keys and their backing remain the caller's responsibility.
+define void @hash_index.destroy(&ref %HashIndex ~index) {
+	@heap.release(~index/data)
+	~index = zeroinitializer
+	&ret
+}
+
+&cfg(test) {
+	&import "../size.xlls" { &Size.Max }
+
+	; The counter observes trait dispatch without affecting key identity.
+	%ProbeKey = &struct { value: i64, hash: i64, calls: ptr(i64) }
+
+	define private i64 @probe_key.hash(&const %ProbeKey ~key) {
+		~key/calls[] = add i64 ~key/calls[], 1
+		&ret ~key/hash
+	}
+
+	define private i1 @probe_key.equal(&const %ProbeKey ~a, &const %ProbeKey ~b) {
+		&ret icmp eq i64 ~a/value, ~b/value
+	}
+
+	&impl %Key for %ProbeKey { hash = @probe_key.hash, equal = @probe_key.equal }
+
+	; Test callers supply enough dense storage. Check duplicates before reserve.
+	define private !i1 @probe_key.add(&ref %HashIndex ~index, ptr(%ProbeKey) %keys, &const %ProbeKey ~key) {
+		~miss: %HashVacancy = zeroinitializer
+		&if %found = @hash_index.probe(~index, %keys, ~key, ~miss) { &ret false }
+		%copy = ~key
+		&try @hash_index.reserve(~index, &(add i64 ~index/len, 1))
+		%keys[~index/len] = %copy
+		@hash_index.publish(~index, ~miss)
+		&ret true
+	}
+}
+
+&test "a zero hash follows a wrapped collision cluster" {
+	~index: %HashIndex = zeroinitializer
+	&defer @hash_index.destroy(~index)
+	~keys: [3 x %ProbeKey] = zeroinitializer
+	%base = &addr(~keys[0])
+	~calls: i64 = 0
+	~key: %ProbeKey = zeroinitializer
+	~key/calls = &addr(~calls)
+	&try @hash_index.reserve(~index, 0)
+	&try icmp eq ptr ~index/data, null
+	&if %bad = @hash_index.find(~index, %base, ~key) { &try false }
+	~key/hash = 15
+	%first = &try @probe_key.add(~index, %base, ~key)
+	&try %first
+	~key/value = 1
+	%second = &try @probe_key.add(~index, %base, ~key)
+	&try %second
+	~key/value = 2
+	&if %missing = @hash_index.find(~index, %base, ~key) { &try false }
+	~key/hash = 0
+	%third = &try @probe_key.add(~index, %base, ~key)
+	&try %third
+	&try icmp eq i64 ~index/data[15]/encoded, 1
+	&try icmp eq i64 ~index/data[0]/encoded, 2
+	&try icmp eq i64 ~index/data[1]/encoded, 3
+	~i: i64 = 0
+	&while icmp ult i64 ~i, 3 {
+		%pos = &try @hash_index.find(~index, %base, ~keys[~i])
+		&try icmp eq i64 %pos, ~i
+		~i = add i64 ~i, 1
+	}
+}
+
+&test "duplicates at the load limit skip growth and rehash uses cached hashes" {
+	~index: %HashIndex = zeroinitializer
+	&defer @hash_index.destroy(~index)
+	~keys: [13 x %ProbeKey] = zeroinitializer
+	%base = &addr(~keys[0])
+	~calls: i64 = 0
+	~key: %ProbeKey = zeroinitializer
+	~key/calls = &addr(~calls)
+	~key/hash = 16
+	; The home slot changes from 0 to 16 when the mask grows.
+	&while icmp ult i64 ~key/value, 12 {
+		%added = &try @probe_key.add(~index, %base, ~key)
+		&try %added
+		~key/value = add i64 ~key/value, 1
+	}
+	&try icmp eq i64 ~calls, 12
+	&try icmp eq i64 ~index/cap, 16
+	%original = ~index/data
+	%duplicate = &try @probe_key.add(~index, %base, ~keys[11])
+	&try !%duplicate
+	&try icmp eq i64 ~calls, 13
+	&try icmp eq i64 ~index/len, 12
+	&try icmp eq ptr ~index/data, %original
+
+	; Reject an overflowing slot byte count and an overflowing doubling.
+	&try !@hash_index.reserve(~index, 576460752303423488)
+	&try !@hash_index.reserve(~index, &Size.Max)
+	&try icmp eq ptr ~index/data, %original
+	&try icmp eq i64 ~index/cap, 16
+	&try icmp eq i64 ~index/len, 12
+	&try icmp eq i64 ~calls, 13
+	%last = &try @hash_index.find(~index, %base, ~keys[11])
+	&try icmp eq i64 %last, 11
+
+	; The saved slot is stale after growth. Only the new key is hashed.
+	%new = &try @probe_key.add(~index, %base, ~key)
+	&try %new
+	&try icmp eq i64 ~calls, 15
+	&try icmp eq i64 ~index/cap, 32
+	&try icmp eq i64 ~index/len, 13
+	&try icmp eq i64 ~index/data[28]/encoded, 13
+	&try @hash_index.reserve(~index, 200)
+	&try icmp eq i64 ~calls, 15
+	~i: i64 = 0
+	&while icmp ult i64 ~i, 13 {
+		%pos = &try @hash_index.find(~index, %base, ~keys[~i])
+		&try icmp eq i64 %pos, ~i
+		~i = add i64 ~i, 1
+	}
+}
+
+&test "publication survives replacement of the key storage" {
+	~index: %HashIndex = zeroinitializer
+	~keys: ptr(%ProbeKey) = null
+	&defer @heap.release(~keys)
+	&defer @hash_index.destroy(~index)
+	&try @heap.zero(~keys, 1)
+	~calls: i64 = 0
+	~keys[0]/calls = &addr(~calls)
+	~keys[0]/value = 42
+	; The incoming key aliases caller storage about to be released.
+	~miss: %HashVacancy = zeroinitializer
+	&if %bad = @hash_index.probe(~index, ~keys, ~keys[0], ~miss) { &try false }
+	%copy = ~keys[0]
+	@heap.release(~keys)
+	&try @heap.zero(~keys, 2)
+	&try @hash_index.reserve(~index, 1)
+	~keys[0] = %copy
+	@hash_index.publish(~index, ~miss)
+	&try icmp eq i64 ~calls, 1
+	%pos = &try @hash_index.find(~index, ~keys, ~keys[0])
+	&try icmp eq i64 %pos, 0
+	&try icmp eq i64 ~keys[%pos]/value, 42
+	@hash_index.destroy(~index)
+	&try icmp eq ptr ~index/data, null
+	&try icmp eq i64 ~index/len, 0
+	&try icmp eq i64 ~index/cap, 0
+}
