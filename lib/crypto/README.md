@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT OR Apache-2.0
 Adapted from [Ragnaröx](https://github.com/jacogr/ragnarox/tree/eda96430f32cc0802f244f5a6bf015ea96d8dbb6/lib/crypto)
 with the [earlier scalar and vector selection](https://github.com/jacogr/ragnarox/blob/2769881623404348c5d7c20c56e949fba6581f17/lib/crypto/ed25519window.xlls).
 See [LICENSE-ragnarox](LICENSE-ragnarox) for the source and test notices.
-The SHA-512 compressor also carries [RustCrypto notices](../hashing/LICENSE-RustCrypto).
+The archived [RustCrypto notices](../hashing/LICENSE-RustCrypto) cover the former ARM SHA-512 specialization.
 
 ## Target selection
 
@@ -18,10 +18,17 @@ Linux AArch64 and wasm32 use the scalar projective loop. Darwin AArch64
 and x86-64 use four packed lanes. There is no runtime CPU probe. The OS
 split reflects measurements on specific hosts and may not suit every CPU.
 
-Use `-Dxllc_ed25519_scalar` or `-Dxllc_ed25519_vector` to compare on the same
-machine or to select a loop for an opaque target. Scalar wins if both are
-set. The independent `-Dxllc_sha512_arm` option requires AArch64 hardware
-support for the SHA-512 instructions. The default uses portable SHA-512.
+Import the verifier with the normal library and LLVM roots. The compiler
+needs a target profile with architecture and OS information for the guards.
+Opaque triples do not provide these properties. SHA-512 uses the portable
+compressor both directly and through Ed25519. AArch64 alone does not
+guarantee the optional SHA-512 instructions.
+
+Run `make test-llvm` with `LLVM_BINDINGS_DIR` set to test the selected
+implementation at `-O0` and `-O3`. For a same-host comparison, run
+`make test-crypto-variants`. That target substitutes each loop in a
+temporary library copy and runs the Ed25519 verdict fixtures at both
+optimization levels.
 
 ## Benchmarks
 

@@ -860,7 +860,8 @@ Verification uses ZIP 215 rules and variable-time arithmetic for public
 inputs only. See [target selection and source notices](lib/crypto/README.md).
 
 For SHA-512 alone, import `@sha512` from `<lib:hashing/sha512>`.
-Pass a `%Bytes` input and a writable `[64 x i8]` output.
+Pass a `%Bytes` input and a writable `[64 x i8]` output. Both imports use
+the same portable SHA-512 implementation and need no compiler defines.
 
 ## BLAKE2b-256
 
