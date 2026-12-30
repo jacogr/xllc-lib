@@ -11,24 +11,34 @@
 
 typedef unsigned char Byte;
 typedef bool Hash(const Byte *, size_t, size_t, size_t, Byte *);
-extern Hash xllc_direct, xllc_stream, xllc_parts, rust_direct, rust_stream;
-static EVP_MD *sha512;
+extern Hash xllc_direct, xllc_stream;
+#if SHA_BITS == 256
+extern Hash rust256_direct, rust256_stream;
+#define ALGORITHM "SHA256"
+#elif SHA_BITS == 512
+extern Hash rust512_direct, rust512_stream, xllc_parts;
+#define ALGORITHM "SHA512"
+#else
+#error "Unsupported benchmark digest"
+#endif
+enum { OUTPUT = SHA_BITS / 8, BLOCK = 2 * OUTPUT, LENGTH = BLOCK / 8 };
+static EVP_MD *algorithm;
 
 static bool openssl_direct(const Byte *p, size_t n, size_t a, size_t b, Byte *out) {
 	(void)a;
 	(void)b;
 	unsigned len = 0;
-	return EVP_Digest(p, n, out, &len, sha512, NULL) == 1 && len == 64;
+	return EVP_Digest(p, n, out, &len, algorithm, NULL) == 1 && len == OUTPUT;
 }
 
 static bool openssl_stream(const Byte *p, size_t n, size_t a, size_t b, Byte *out) {
 	EVP_MD_CTX *ctx = EVP_MD_CTX_new();
 	unsigned len = 0;
-	bool ok = ctx && EVP_DigestInit_ex(ctx, sha512, NULL) == 1 &&
+	bool ok = ctx && EVP_DigestInit_ex(ctx, algorithm, NULL) == 1 &&
 		EVP_DigestUpdate(ctx, p, a) == 1 &&
 		EVP_DigestUpdate(ctx, p + a, b - a) == 1 &&
 		EVP_DigestUpdate(ctx, p + b, n - b) == 1 &&
-		EVP_DigestFinal_ex(ctx, out, &len) == 1 && len == 64;
+		EVP_DigestFinal_ex(ctx, out, &len) == 1 && len == OUTPUT;
 	EVP_MD_CTX_free(ctx);
 	return ok;
 }
@@ -39,15 +49,19 @@ static uint64_t nanos(void) {
 	return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-enum { MAX_BYTES = 65536, ARMS = 7, ROUNDS = 28 };
-static Hash *const hashes[ARMS] = {
-	xllc_direct, rust_direct, openssl_direct, xllc_stream, rust_stream, openssl_stream, xllc_parts
+static Hash *const hashes[] = {
+#if SHA_BITS == 256
+	xllc_direct, rust256_direct, openssl_direct, xllc_stream, rust256_stream, openssl_stream
+#else
+	xllc_direct, rust512_direct, openssl_direct, xllc_stream, rust512_stream, openssl_stream, xllc_parts
+#endif
 };
+enum { MAX_BYTES = 65536, ARMS = sizeof hashes / sizeof hashes[0], ROUNDS = 4 * ARMS };
 
 static int run_case(const Byte *p, size_t n, int offset, const Byte *expected, bool timed) {
 	size_t a = n < 32 ? n : 32, b = n < 64 ? n : 64;
 	// Include the padding block(s) in the work budget.
-	size_t calls = timed ? 4096 / (n / 128 + 1 + (n % 128 >= 112)) : 1;
+	size_t calls = timed ? 4096 / (n / BLOCK + 1 + (n % BLOCK >= BLOCK - LENGTH)) : 1;
 	// Round zero warms up. Each arm occupies each position four times.
 	for (int r = 0; r <= (timed ? ROUNDS : 0); ++r) {
 		uint64_t times[ARMS];
@@ -55,7 +69,7 @@ static int run_case(const Byte *p, size_t n, int offset, const Byte *expected, b
 			int step = (r / ARMS) % 2 ? ARMS - 1 : 1;
 			int j = (r + step * pos) % ARMS;
 			Hash *hash = hashes[j];
-			Byte out[64];
+			Byte out[OUTPUT];
 			memset(out, 0, sizeof out);
 			uint64_t start = timed ? nanos() : 0;
 			for (size_t k = 0; k < calls; ++k)
@@ -63,8 +77,8 @@ static int run_case(const Byte *p, size_t n, int offset, const Byte *expected, b
 			uint64_t end = timed ? nanos() : 0;
 			if (timed && end <= start) return 2;
 			times[j] = end - start;
-			if (memcmp(out, expected, 64)) {
-				fprintf(stderr, "SHA-512 mismatch, arm %d, %zu bytes, offset %d\n", j, n, offset);
+			if (memcmp(out, expected, OUTPUT)) {
+				fprintf(stderr, ALGORITHM " mismatch, arm %d, %zu bytes, offset %d\n", j, n, offset);
 				return 4;
 			}
 		}
@@ -80,11 +94,11 @@ static int run_case(const Byte *p, size_t n, int offset, const Byte *expected, b
 // Validate every path, size and alignment before starting any timer.
 int main(int argc, char **argv) {
 	static _Alignas(64) Byte aligned[MAX_BYTES], shifted[MAX_BYTES + 1];
-	sha512 = EVP_MD_fetch(NULL, "SHA512", NULL);
-	if (!sha512 || argc < 2 || fread(aligned, 1, MAX_BYTES, stdin) != MAX_BYTES) return 1;
+	algorithm = EVP_MD_fetch(NULL, ALGORITHM, NULL);
+	if (!algorithm || argc < 2 || fread(aligned, 1, MAX_BYTES, stdin) != MAX_BYTES) return 1;
 	memcpy(shifted + 1, aligned, MAX_BYTES);
-	Byte (*expected)[64] = calloc(argc, 64);
-	if (!expected || fread(expected + 1, 64, argc - 1, stdin) != (size_t)argc - 1 ||
+	Byte (*expected)[OUTPUT] = calloc(argc, OUTPUT);
+	if (!expected || fread(expected + 1, OUTPUT, argc - 1, stdin) != (size_t)argc - 1 ||
 	    fgetc(stdin) != EOF || ferror(stdin)) return 1;
 	printf("%s\n", OpenSSL_version(OPENSSL_VERSION));
 	for (int timed = 0; timed <= 1; ++timed) {
@@ -99,6 +113,6 @@ int main(int argc, char **argv) {
 		}
 	}
 	free(expected);
-	EVP_MD_free(sha512);
+	EVP_MD_free(algorithm);
 	return 0;
 }
