@@ -861,7 +861,14 @@ inputs only. See [target selection and source notices](lib/crypto/README.md).
 
 For SHA-512 alone, import `@sha512` from `<lib:hashing/sha512>`.
 Pass a `%Bytes` input and a writable `[64 x i8]` output. Both imports use
-the same portable SHA-512 implementation and need no compiler defines.
+the same SHA-512 implementation and need no compiler defines.
+
+On Darwin ARM64, SHA-512 and Ed25519 verification require the Apple M1
+instruction baseline, including ARM SHA-512. Keep that baseline when
+compiling saved LLVM IR or bitcode. Overrides such as `-mcpu=generic`
+and `-mcpu=apple-m1+nosha3` are unsupported and can fail during backend
+instruction selection even if bitcode emission succeeds. Other supported
+targets, including Linux ARM64, use the portable compressor.
 
 ## BLAKE2b-256
 

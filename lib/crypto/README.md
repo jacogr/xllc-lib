@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT OR Apache-2.0
 Adapted from [Ragnaröx](https://github.com/jacogr/ragnarox/tree/eda96430f32cc0802f244f5a6bf015ea96d8dbb6/lib/crypto)
 with the [earlier scalar and vector selection](https://github.com/jacogr/ragnarox/blob/2769881623404348c5d7c20c56e949fba6581f17/lib/crypto/ed25519window.xlls).
 See [LICENSE-ragnarox](LICENSE-ragnarox) for the source and test notices.
-The archived [RustCrypto notices](../hashing/LICENSE-RustCrypto) cover the former ARM SHA-512 specialization.
+The archived [RustCrypto notices](../hashing/LICENSE-RustCrypto) cover the [ARM SHA-512 compressor](../hashing/sha512arm.xlls).
 
 ## Target selection
 
@@ -20,9 +20,13 @@ split reflects measurements on specific hosts and may not suit every CPU.
 
 Import the verifier with the normal library and LLVM roots. The compiler
 needs a target profile with architecture and OS information for the guards.
-Opaque triples do not provide these properties. SHA-512 uses the portable
-compressor both directly and through Ed25519. AArch64 alone does not
-guarantee the optional SHA-512 instructions.
+Opaque triples do not provide these properties.
+
+On Darwin AArch64, verification inherits the [Apple M1 instruction
+requirement](../../README.md#ed25519-verification-and-sha-512) from
+SHA-512, including when generating code from saved IR or bitcode.
+All other supported profiles use the portable SHA-512 compressor,
+independently of the point loop.
 
 Run `make test-llvm` with `LLVM_BINDINGS_DIR` set to test the selected
 implementation at `-O0` and `-O3`. For a same-host comparison, run
