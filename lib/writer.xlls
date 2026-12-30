@@ -1,7 +1,7 @@
 ; Copyright (c) 2026 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
-&import "slice.xlls" { %Slice, @slice.sub }
+&import "slice.xlls" { %Slice, @slice.from, @slice.sub }
 &import "endian.xlls" {
 	@store.byte, @store.le16, @store.be16, @store.le32, @store.be32, @store.le64, @store.be64
 }
@@ -14,6 +14,11 @@ define %Writer @writer.from(%Slice(i8) %bytes) {
 	~writer: %Writer = zeroinitializer
 	~writer/bytes = %bytes
 	&ret ~writer
+}
+
+; Borrow capacity writable bytes. Only an empty destination may use null.
+define &borrowed(%out) %Writer @writer.from_raw(ptr(i8) %out, i64 %capacity) {
+	&ret @writer.from(@slice.from(%out, %capacity))
 }
 
 ; Reject positions at or past the end before subtracting unsigned counts.
@@ -98,8 +103,15 @@ define i1 @writer.be64(&ref %Writer ~writer, i64 %value) {
 	&ret true
 }
 
-&cfg(test) {
-	&import "slice.xlls" { @slice.from }
+&test "raw output starts at zero and stops at the supplied capacity" {
+	~data: [2 x i8] = c"ab"
+	~w = @writer.from_raw(&addr(~data[0]), 1)
+	&try icmp eq i64 ~w/pos, 0
+	&try @writer.byte(~w, 42)
+	&try !@writer.byte(~w, 43)
+	&try icmp eq i64 ~w/pos, 1
+	&try icmp eq i8 ~data[0], 42
+	&try icmp eq i8 ~data[1], 98
 }
 
 &test "take advances one cursor and writes through to shared bytes" {
@@ -121,7 +133,7 @@ define i1 @writer.be64(&ref %Writer ~writer, i64 %value) {
 }
 
 &test "zero bytes fit a null empty destination" {
-	~w: %Writer = zeroinitializer
+	~w = @writer.from_raw(null, 0)
 	%part = &try @writer.take(~w, 0)
 	&try icmp eq ptr %part/data, null
 	&try icmp eq i64 %part/len, 0

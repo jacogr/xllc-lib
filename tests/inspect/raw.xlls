@@ -1,0 +1,25 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/reader.xlls" { %Reader, @reader.from_raw }
+&import "../../lib/writer.xlls" { %Writer, @writer.from_raw }
+
+; Both cursors keep borrowing the caller's storage.
+define %Reader @caller.reader(ptr(&const i8) %data, i64 %len) {
+	&ret @reader.from_raw(%data, %len)
+}
+
+define %Writer @caller.writer(ptr(i8) %out, i64 %capacity) {
+	&ret @writer.from_raw(%out, %capacity)
+}
+
+; Inspection only. Each cursor would outlive its local array.
+define %Reader @local.reader() {
+	~data: [4 x i8] = zeroinitializer
+	&ret @reader.from_raw(&addr(~data[0]), 4)
+}
+
+define %Writer @local.writer() {
+	~out: [4 x i8]
+	&ret @writer.from_raw(&addr(~out[0]), 4)
+}

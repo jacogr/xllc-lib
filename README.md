@@ -158,6 +158,10 @@ starts at byte position zero. Keep the input alive while using the reader
 or any view returned by it. `@reader.remaining` and `@reader.empty` report
 the available input.
 
+`@reader.from_raw(data, len)` takes a `ptr(&const i8)` and the number of
+initialized bytes available to read. It borrows the same storage as
+`@reader.from(@slice.from<&const i8>(data, len))` and starts at zero.
+
 `@reader.from` borrows `%bytes/data[]`. On success, `@reader.peek` and
 `@reader.take` borrow the same bytes through `%reader/bytes/data[]` and
 `~reader/bytes/data[]` respectively. The [inspection example](tests/inspect/reader.xlls)
@@ -292,6 +296,24 @@ This module imports `endian`. Pass the [LLVM binding root](#llvm-fixtures) when 
 starts at position zero. The caller owns the buffer. Its length is the
 capacity in bytes. Use `@writer.remaining` to check the available space
 or `@writer.full` to test for exhaustion.
+
+`@writer.from_raw(out, capacity)` takes a writable `ptr(i8)` and the number
+of bytes available to write. It delegates to `@writer.from(@slice.from(out,
+capacity))`. The initial position is zero. Capacity says nothing about how
+many bytes are initialized. Keep the storage alive while using the writer
+or any view taken from it.
+
+Both raw constructors require a live range of the stated size. A null
+pointer is valid only for size zero. Neither constructor allocates, checks
+the range or enforces separation. Use [explicit overlap checks](#checking-scratch-space)
+where required. The [inspection example](tests/inspect/raw.xlls) shows
+how each returned cursor borrows its first argument. Only the two local
+arrays trigger `borrow_escape`.
+
+```sh
+xllc inspect tests/inspect/raw.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @local.writer
+xllc inspect tests/inspect/raw.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @caller.writer
+```
 
 `@writer.take(~writer, count)` returns an optional writable `%Slice(i8)`
 borrowed from the current position. Success advances the cursor immediately
