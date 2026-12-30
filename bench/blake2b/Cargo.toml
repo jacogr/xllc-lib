@@ -1,0 +1,12 @@
+# Copyright (c) 2026 xllc contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+[package]
+name = "bench-blake2b"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+blake2b_simd = "=1.0.5"
+libc = "0.2"
