@@ -1,0 +1,86 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+; TweetNaCl.js 1.0.3 modL for public challenges. See README.md and UNLICENSE.
+%Ed25519.Scalar = &alias [32 x i8]
+
+; Little-endian group order L from nacl.js.
+define private %Ed25519.Scalar @ed25519.order() {
+	~l: %Ed25519.Scalar = [
+		i8 237, i8 211, i8 245, i8 92, i8 26, i8 99, i8 18, i8 88,
+		i8 214, i8 156, i8 247, i8 162, i8 222, i8 249, i8 222, i8 20,
+		i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0,
+		i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 16
+	]
+	&ret ~l
+}
+
+; An encoded signature must already have S strictly below L.
+define i1 @ed25519.scalar.canonical(&const %Ed25519.Scalar ~s) {
+	~l: %Ed25519.Scalar = @ed25519.order()
+	~i: i64 = 32
+	; Compare from the most significant byte.
+	&while icmp ne i64 ~i, 0 {
+		~i = sub i64 ~i, 1
+		; The first difference decides the order.
+		&if icmp ne i8 ~s[~i], ~l[~i] { &ret icmp ult i8 ~s[~i], ~l[~i] }
+	}
+	&ret false
+}
+
+; Reduce the full SHA-512 output in little-endian order.
+define %Ed25519.Scalar @ed25519.scalar.reduce(&const [64 x i8] ~digest) {
+	~l: %Ed25519.Scalar = @ed25519.order()
+	~x: [64 x i64]
+	~i: i64 = 0
+	; Widen to allow signed intermediate coefficients.
+	&while icmp ult i64 ~i, 64 {
+		~x[~i] = zext i8 ~digest[~i] to i64
+		~i = add i64 ~i, 1
+	}
+	~carry: i64 = 0
+	; Fold one high byte at a time using 2^256 = -16 (L - 2^252) mod L.
+	&while icmp ugt i64 ~i, 32 {
+		~i = sub i64 ~i, 1
+		%start = sub i64 ~i, 32
+		%factor = mul i64 ~x[~i], 16
+		~carry = 0
+		~offset: i64 = 0
+		; The last four positions propagate carry beyond the low 16 order bytes.
+		&while icmp ult i64 ~offset, 20 {
+			%j = add i64 %start, ~offset
+			%digit = zext i8 ~l[~offset] to i64
+			%v = sub i64 &(add i64 ~x[%j], ~carry), &(mul i64 %factor, %digit)
+			~carry = ashr i64 &(add i64 %v, 128), 8
+			~x[%j] = sub i64 %v, &(mul i64 ~carry, 256)
+			~offset = add i64 ~offset, 1
+		}
+		%end = add i64 %start, 20
+		~x[%end] = add i64 ~x[%end], ~carry
+		~x[~i] = 0
+	}
+	%high = ashr i64 ~x[31], 4
+	~carry = 0
+	~i = 0
+	; Subtract the high nibble times L and propagate signed carries.
+	&while icmp ult i64 ~i, 32 {
+		%li = zext i8 ~l[~i] to i64
+		%w = sub i64 &(add i64 ~x[~i], ~carry), &(mul i64 %high, %li)
+		~carry = ashr i64 %w, 8
+		~x[~i] = and i64 %w, 255
+		~i = add i64 ~i, 1
+	}
+	~out: %Ed25519.Scalar
+	~i = 0
+	; Correct the residual borrow and emit the low byte at each step.
+	&while icmp ult i64 ~i, 32 {
+		%limb = zext i8 ~l[~i] to i64
+		%value = sub i64 ~x[~i], &(mul i64 ~carry, %limb)
+		%next = add i64 ~i, 1
+		~x[%next] = add i64 ~x[%next], &(ashr i64 %value, 8)
+		~out[~i] = trunc i64 %value to i8
+		~i = %next
+	}
+	&ret ~out
+}

@@ -1,0 +1,96 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+&import "../../lib/slice.xlls" { %Bytes, @slice.from }
+&import "../../lib/crypto/ed25519scalar.xlls" { %Ed25519.Scalar, @ed25519.scalar.canonical, @ed25519.scalar.reduce }
+&import "../../lib/str.xlls" { @str.equal }
+&import "../../lib/crypto/ed25519.xlls" { @ed25519.verify }
+
+&test "RFC 8032 section 7.1 test 1 binds the empty message" {
+	~empty: %Bytes = zeroinitializer
+	~key: %Bytes = &s"\D7\5A\98\01\82\B1\0A\B7\D5\4B\FE\D3\C9\64\07\3A\0E\E1\72\F3\DA\A6\23\25\AF\02\1A\68\F7\07\51\1A"
+	~signature: %Bytes = &s"\E5\56\43\00\C3\60\AC\72\90\86\E2\CC\80\6E\82\8A\84\87\7F\1E\B8\E5\D9\74\D8\73\E0\65\22\49\01\55\5F\B8\82\15\90\A3\3B\AC\C6\1E\39\70\1C\F9\B4\6B\D2\5B\F5\F0\59\5B\BE\24\65\51\41\43\8E\7A\10\0B"
+	&try @ed25519.verify(~key, ~empty, ~signature)
+	&try !@ed25519.verify(~key, &s"x", ~signature)
+	~key/len = 31
+	&try !@ed25519.verify(~key, ~empty, ~signature)
+	~key/len = 32
+	~signature/len = 63
+	&try !@ed25519.verify(~key, ~empty, ~signature)
+}
+
+&test "ZIP 215 verifies the published Zebra Zcash case and requires S below L" {
+	~key: [32 x i8] = zeroinitializer
+	~signature: [64 x i8] = zeroinitializer
+	; Zebra 4.1.0 tests/small_order.rs includes both signs of x = 0.
+	~key[0] = 1
+	~key[31] = 128
+	~signature[0] = 238
+	~i: i64 = 1
+	; Noncanonical y = p + 1 and the zero scalar.
+	&while icmp ult i64 ~i, 32 {
+		~signature[~i] = 255
+		~i = add i64 ~i, 1
+	}
+	%a = @slice.from<&const i8>(&addr(~key[0]), 32)
+	%sig = @slice.from<&const i8>(&addr(~signature[0]), 64)
+	&try @ed25519.verify(%a, &s"Zcash", %sig)
+	~key[0] = 2
+	&try !@ed25519.verify(%a, &s"Zcash", %sig)
+	~key[0] = 1
+	~signature[0] = 2
+	~signature[31] = 0
+	~i = 1
+	; y = 2 has no point on this curve.
+	&while icmp ult i64 ~i, 31 {
+		~signature[~i] = 0
+		~i = add i64 ~i, 1
+	}
+	&try !@ed25519.verify(%a, &s"Zcash", %sig)
+	~signature[0] = 1
+	&try @ed25519.verify(%a, &s"Zcash", %sig)
+	~order: %Bytes = &s"\ED\D3\F5\5C\1A\63\12\58\D6\9C\F7\A2\DE\F9\DE\14"
+	~i = 0
+	; Fill the low half of L, followed by fifteen zeroes and 0x10.
+	&while icmp ult i64 ~i, 16 {
+		~signature[&(add i64 ~i, 32)] = ~order/data[~i]
+		~i = add i64 ~i, 1
+	}
+	~signature[63] = 16
+	&try !@ed25519.verify(%a, &s"Zcash", %sig)
+}
+
+&test "scalar reduction consumes the full digest and compares S strictly" {
+	~digest: [64 x i8]
+	~i: i64 = 0
+	; Fill every high coefficient to exercise signed carry propagation.
+	&while icmp ult i64 ~i, 64 {
+		~digest[~i] = 255
+		~i = add i64 ~i, 1
+	}
+	~reduced: %Ed25519.Scalar = @ed25519.scalar.reduce(~digest)
+	; Independent little-endian integer result (2^512 - 1) mod L.
+	~expected: %Bytes = &s"\00\0F\9C\44\E3\11\06\A4\47\93\85\68\A7\1B\0E\D0\65\BE\F5\17\D2\73\EC\CE\3D\9A\30\7C\1B\41\99\03"
+	&try @str.equal(@slice.from<&const i8>(&addr(~reduced[0]), 32), ~expected)
+	&try @ed25519.scalar.canonical(~reduced)
+	~l: %Bytes = &s"\ED\D3\F5\5C\1A\63\12\58\D6\9C\F7\A2\DE\F9\DE\14\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\10"
+	~digest = zeroinitializer
+	~i = 0
+	; Check exact equality first and then the adjacent values.
+	&while icmp ult i64 ~i, 32 {
+		~digest[~i] = ~l/data[~i]
+		~i = add i64 ~i, 1
+	}
+	~zero: %Ed25519.Scalar = @ed25519.scalar.reduce(~digest)
+	~empty: %Ed25519.Scalar = zeroinitializer
+	&try @str.equal(@slice.from<&const i8>(&addr(~zero[0]), 32), @slice.from<&const i8>(&addr(~empty[0]), 32))
+	~digest[0] = 236
+	~below: %Ed25519.Scalar = @ed25519.scalar.reduce(~digest)
+	&try @ed25519.scalar.canonical(~below)
+	&try icmp eq i8 ~below[0], 236
+	~below[0] = 237
+	&try !@ed25519.scalar.canonical(~below)
+	~below[0] = 238
+	&try !@ed25519.scalar.canonical(~below)
+}

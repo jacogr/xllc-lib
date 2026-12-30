@@ -1,0 +1,15 @@
+# Copyright (c) 2026 ragnarox contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+[package]
+name = "ragnarox-ed25519-oracle"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+ed25519-zebra = { version = "=4.1.0", default-features = false }
+curve25519-dalek = { version = "=4.1.3", default-features = false }
+
+[lib]
+crate-type = ["staticlib"]

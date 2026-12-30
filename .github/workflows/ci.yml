@@ -102,3 +102,7 @@ jobs:
         run: make test-llvm LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
       - name: Run JSON reader tests with both binding roots
         run: make test-json-reader BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc" LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
+      - name: Compare raw public verification implementations (temporary trial)
+        env:
+          LLVM_BINDINGS_DIR: ${{ github.workspace }}/build/xllc-bindings/bindings/llvm
+        run: bash trial/measure.sh

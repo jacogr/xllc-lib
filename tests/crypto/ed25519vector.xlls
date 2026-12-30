@@ -1,0 +1,45 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+&import "../../lib/crypto/ed25519field.xlls" { %Ed25519.Field, @ed25519.fe.mul, @ed25519.fe.square, @ed25519.fe.equal }
+&import "../../lib/crypto/ed25519point.xlls" { %Ed25519.Point }
+&import "../../lib/crypto/ed25519vector.xlls" { %Ed25519.Quad, @ed25519.mul4, @ed25519.square4, @ed25519.unpack4 }
+
+; Compare the packed kernels with independent radix-51 scalar products.
+&test "four lanes preserve carries at the loose digit limit and isolate zero" {
+	~a: %Ed25519.Quad
+	~b: %Ed25519.Quad
+	~i: i64 = 0
+	; Cover both digit widths with maximal, asymmetric and zero lanes.
+	&while icmp ult i64 ~i, 10 {
+		%j = add i64 ~i, 1
+		~a[~i] = <i32 208037478, i32 0, i32 67108863, i32 19>
+		~a[%j] = <i32 104018739, i32 0, i32 1, i32 104018739>
+		~b[~i] = <i32 208037478, i32 208037478, i32 7, i32 0>
+		~b[%j] = <i32 104018739, i32 104018739, i32 33554431, i32 1>
+		~i = add i64 ~i, 2
+	}
+	~x: %Ed25519.Point = @ed25519.unpack4(~a)
+	~y: %Ed25519.Point = @ed25519.unpack4(~b)
+	~m: %Ed25519.Quad = @ed25519.mul4(~a, ~b)
+	~s: %Ed25519.Quad = @ed25519.square4(~a)
+	~p: %Ed25519.Point = @ed25519.unpack4(~m)
+	~q: %Ed25519.Point = @ed25519.unpack4(~s)
+	~v: %Ed25519.Field = @ed25519.fe.mul(~x/x, ~y/x)
+	&try @ed25519.fe.equal(~p/x, ~v)
+	~v = @ed25519.fe.mul(~x/y, ~y/y)
+	&try @ed25519.fe.equal(~p/y, ~v)
+	~v = @ed25519.fe.mul(~x/z, ~y/z)
+	&try @ed25519.fe.equal(~p/z, ~v)
+	~v = @ed25519.fe.mul(~x/t, ~y/t)
+	&try @ed25519.fe.equal(~p/t, ~v)
+	~v = @ed25519.fe.square(~x/x)
+	&try @ed25519.fe.equal(~q/x, ~v)
+	~v = @ed25519.fe.square(~x/y)
+	&try @ed25519.fe.equal(~q/y, ~v)
+	~v = @ed25519.fe.square(~x/z)
+	&try @ed25519.fe.equal(~q/z, ~v)
+	~v = @ed25519.fe.square(~x/t)
+	&try @ed25519.fe.equal(~q/t, ~v)
+}

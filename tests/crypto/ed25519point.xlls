@@ -1,0 +1,151 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+&import "../../lib/slice.xlls" { @slice.from }
+&import "../../lib/crypto/ed25519field.xlls" { %Ed25519.Field, @ed25519.fe.mul, @ed25519.fe.equal }
+&import "../../lib/crypto/ed25519window.xlls" { @ed25519.point.joint }
+&import "../../lib/crypto/ed25519point.xlls" { %Ed25519.Point, @ed25519.point.base, @ed25519.point.negative, @ed25519.point.scale, @ed25519.point.add, @ed25519.point.clears }
+
+&test "opposite standard base points cancel and scalar two matches doubling" {
+	~buf: [32 x i8]
+	~buf[0] = 88
+	~i: i64 = 1
+	; RFC 8032 base point has y = 4/5 and even x.
+	&while icmp ult i64 ~i, 32 {
+		~buf[~i] = 102
+		~i = add i64 ~i, 1
+	}
+	%bytes = @slice.from<&const i8>(&addr(~buf[0]), 32)
+	~negative: %Ed25519.Point = &try @ed25519.point.negative(%bytes)
+	~base: %Ed25519.Point = @ed25519.point.base()
+	&try !@ed25519.point.clears(~base)
+	~sum: %Ed25519.Point = @ed25519.point.add(~negative, ~base)
+	&try @ed25519.point.clears(~sum)
+	~s: [32 x i8] = zeroinitializer
+	~s[0] = 2
+	~double: %Ed25519.Point = @ed25519.point.scale(~base, ~s)
+	~opposite: %Ed25519.Point = @ed25519.point.add(~negative, ~negative)
+	~sum = @ed25519.point.add(~opposite, ~double)
+	&try @ed25519.point.clears(~sum)
+	~buf[31] = 230
+	~positive: %Ed25519.Point = &try @ed25519.point.negative(%bytes)
+	~sum = @ed25519.point.add(~positive, ~base)
+	&try !@ed25519.point.clears(~sum)
+}
+
+&test "decode enforces the curve equation and accepts either sign of zero" {
+	~buf: [32 x i8] = zeroinitializer
+	%bytes = @slice.from<&const i8>(&addr(~buf[0]), 32)
+	~buf[0] = 2
+	&try(none) @ed25519.point.negative(%bytes)
+	~buf[0] = 1
+	~a: %Ed25519.Point = &try @ed25519.point.negative(%bytes)
+	&try @ed25519.point.clears(~a)
+	~buf[31] = 128
+	~b: %Ed25519.Point = &try @ed25519.point.negative(%bytes)
+	&try @ed25519.point.clears(~b)
+	~buf[0] = 238
+	~i: i64 = 1
+	; p + 1 gives another encoding of y = 1.
+	&while icmp ult i64 ~i, 32 {
+		~buf[~i] = 255
+		~i = add i64 ~i, 1
+	}
+	~c: %Ed25519.Point = &try @ed25519.point.negative(%bytes)
+	&try @ed25519.point.clears(~c)
+}
+
+&test "the ladder consumes the high bit and the cofactor clears a point of order four" {
+	~s: [32 x i8] = zeroinitializer
+	~base: %Ed25519.Point = @ed25519.point.base()
+	~zero: %Ed25519.Point = @ed25519.point.scale(~base, ~s)
+	&try @ed25519.point.clears(~zero)
+	~s[31] = 128
+	~high: %Ed25519.Point = @ed25519.point.scale(~base, ~s)
+	&try !@ed25519.point.clears(~high)
+	~buf: [32 x i8] = zeroinitializer
+	%bytes = @slice.from<&const i8>(&addr(~buf[0]), 32)
+	~torsion: %Ed25519.Point = &try @ed25519.point.negative(%bytes)
+	&try @ed25519.point.clears(~torsion)
+}
+
+&test "joint multiplication handles both high bits and all four bit pairs" {
+	~s: [32 x i8] = zeroinitializer
+	~h: [32 x i8] = zeroinitializer
+	~base: %Ed25519.Point = @ed25519.point.base()
+	~a: %Ed25519.Point = @ed25519.point.add(~base, ~base)
+	~sum: %Ed25519.Point = @ed25519.point.joint(~a, ~s, ~h)
+	&try @ed25519.point.clears(~sum)
+	; With a = 2B, s = 2^255 + 5 and h = 2^255 + 3, expect (3*2^255 + 11)B.
+	~s[31] = 128
+	~h[31] = 128
+	~s[0] = 5
+	~h[0] = 3
+	~sum = @ed25519.point.joint(~a, ~s, ~h)
+	~buf: [32 x i8]
+	~buf[0] = 88
+	~i: i64 = 1
+	; Decode the opposite base point for the independent ladder check.
+	&while icmp ult i64 ~i, 32 {
+		~buf[~i] = 102
+		~i = add i64 ~i, 1
+	}
+	~neg: %Ed25519.Point = &try @ed25519.point.negative(@slice.from<&const i8>(&addr(~buf[0]), 32))
+	~twice: %Ed25519.Point = @ed25519.point.add(~neg, ~neg)
+	~sb: %Ed25519.Point = @ed25519.point.scale(~neg, ~s)
+	~ha: %Ed25519.Point = @ed25519.point.scale(~twice, ~h)
+	~opposite: %Ed25519.Point = @ed25519.point.add(~sb, ~ha)
+	~diff: %Ed25519.Point = @ed25519.point.add(~sum, ~opposite)
+	&try @ed25519.point.clears(~diff)
+}
+
+&test "window digits retain the final carry and select both ends of each table" {
+	~base: %Ed25519.Point = @ed25519.point.base()
+	~a: %Ed25519.Point = @ed25519.point.add(~base, ~base)
+	~s: [32 x i8] = zeroinitializer
+	~h: [32 x i8] = zeroinitializer
+	~i: i64 = 0
+	; All ones recode to 2^256 - 1 in either width.
+	&while icmp ult i64 ~i, 32 {
+		~s[~i] = 255
+		~h[~i] = 255
+		~i = add i64 ~i, 1
+	}
+	~sum: %Ed25519.Point = @ed25519.point.joint(~a, ~s, ~h)
+	~one: %Ed25519.Point = @ed25519.point.add(~base, ~a)
+	~sum = @ed25519.point.add(~sum, ~one)
+	~high: [32 x i8] = zeroinitializer
+	~high[31] = 128
+	~half: %Ed25519.Point = @ed25519.point.scale(~one, ~high)
+	~expected: %Ed25519.Point = @ed25519.point.add(~half, ~half)
+	&try @same.point(~sum, ~expected)
+	; The low digits are -127 and -15. Higher digits are +127 and +15.
+	~s = zeroinitializer
+	~h = zeroinitializer
+	~s[0] = 129
+	~s[1] = 126
+	~h[0] = 209
+	~h[1] = 1
+	~sum = @ed25519.point.joint(~a, ~s, ~h)
+	~sb: %Ed25519.Point = @ed25519.point.scale(~base, ~s)
+	~ha: %Ed25519.Point = @ed25519.point.scale(~a, ~h)
+	~expected = @ed25519.point.add(~sb, ~ha)
+	&try @same.point(~sum, ~expected)
+}
+
+; Compare projective coordinates without clearing any small-order difference.
+define private i1 @same.point(&const %Ed25519.Point ~a, &const %Ed25519.Point ~b) {
+	~zero: %Ed25519.Field = zeroinitializer
+	; The candidate needs a nonzero denominator for affine comparison.
+	&if @ed25519.fe.equal(~a/z, ~zero) { &ret false }
+	; The reference point needs a valid denominator too.
+	&if @ed25519.fe.equal(~b/z, ~zero) { &ret false }
+	~ax: %Ed25519.Field = @ed25519.fe.mul(~a/x, ~b/z)
+	~bx: %Ed25519.Field = @ed25519.fe.mul(~b/x, ~a/z)
+	; Reject unequal x coordinates before comparing y.
+	&if !@ed25519.fe.equal(~ax, ~bx) { &ret false }
+	~ay: %Ed25519.Field = @ed25519.fe.mul(~a/y, ~b/z)
+	~by: %Ed25519.Field = @ed25519.fe.mul(~b/y, ~a/z)
+	&ret @ed25519.fe.equal(~ay, ~by)
+}

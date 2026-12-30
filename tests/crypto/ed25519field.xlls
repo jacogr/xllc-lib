@@ -1,0 +1,95 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+&import "../../lib/slice.xlls" { @slice.from }
+&import "../../lib/crypto/ed25519field.xlls" { %Ed25519.Field, @ed25519.fe.decode, @ed25519.fe.add, @ed25519.fe.sub, @ed25519.fe.mul, @ed25519.fe.square, @ed25519.fe.equal, @ed25519.fe.odd }
+
+&test "decode separates the sign bit and retains noncanonical y" {
+	~buf: [33 x i8] = zeroinitializer
+	~buf[1] = 52
+	~buf[2] = 18
+	~buf[32] = 255
+	%bytes = @slice.from<&const i8>(&addr(~buf[1]), 32)
+	~y: %Ed25519.Field = &try @ed25519.fe.decode(%bytes)
+	&try icmp eq i64 ~y[0], 4660
+	&try icmp eq i64 ~y[4], 2234207627640832
+	~i: i64 = 1
+	; All ones retain p + 18 in the limbs after masking the sign.
+	&while icmp ult i64 ~i, 33 {
+		~buf[~i] = 255
+		~i = add i64 ~i, 1
+	}
+	~full: %Ed25519.Field = &try @ed25519.fe.decode(%bytes)
+	&try icmp eq i64 ~full[4], 2251799813685247
+	&try icmp eq i64 ~full[0], 2251799813685247
+	~expected: %Ed25519.Field = zeroinitializer
+	~expected[0] = 18
+	&try @ed25519.fe.equal(~full, ~expected)
+	&try(none) @ed25519.fe.decode(@slice.from<&const i8>(&addr(~buf[0]), 33))
+	&try(none) @ed25519.fe.decode(@slice.from<&const i8>(&addr(~buf[0]), 31))
+}
+
+&test "canonical equality and parity span unreduced inputs and subtraction" {
+	~zero: %Ed25519.Field = zeroinitializer
+	~p: %Ed25519.Field = zeroinitializer
+	~p[4] = 2251799813685248
+	~nineteen: %Ed25519.Field = zeroinitializer
+	~nineteen[0] = 19
+	~p = @ed25519.fe.sub(~p, ~nineteen)
+	&try @ed25519.fe.equal(~p, ~zero)
+	~two: %Ed25519.Field = @ed25519.fe.add(~p, ~p)
+	~one: %Ed25519.Field = zeroinitializer
+	~one[0] = 1
+	~two = @ed25519.fe.add(~two, ~one)
+	&try @ed25519.fe.equal(~two, ~one)
+	&try @ed25519.fe.odd(~two)
+	~neg: %Ed25519.Field = @ed25519.fe.sub(~zero, ~one)
+	&try !@ed25519.fe.odd(~neg)
+	&try !@ed25519.fe.equal(~neg, ~one)
+	~square: %Ed25519.Field = @ed25519.fe.mul(~neg, ~neg)
+	&try @ed25519.fe.equal(~square, ~one)
+}
+
+&test "high products fold across degree eight and loose limb bounds" {
+	~a: %Ed25519.Field = zeroinitializer
+	~a[4] = 2251799813685248
+	~expected: %Ed25519.Field = zeroinitializer
+	~expected[0] = 361
+	~product: %Ed25519.Field = @ed25519.fe.mul(~a, ~a)
+	&try @ed25519.fe.equal(~product, ~expected)
+	~i: i64 = 0
+	; Eight times the all-ones 255-bit value represents 8 * 18.
+	&while icmp ult i64 ~i, 5 {
+		~a[~i] = 18014398509481976
+		~i = add i64 ~i, 1
+	}
+	~zero: %Ed25519.Field = zeroinitializer
+	~b: %Ed25519.Field = @ed25519.fe.sub(~zero, ~a)
+	~product = @ed25519.fe.mul(~a, ~b)
+	~expected[0] = 20736
+	~expected = @ed25519.fe.sub(~zero, ~expected)
+	&try @ed25519.fe.equal(~product, ~expected)
+	~product = @ed25519.fe.mul(~a, ~a)
+	~positive: %Ed25519.Field = zeroinitializer
+	~positive[0] = 20736
+	&try @ed25519.fe.equal(~product, ~positive)
+}
+
+&test "specialized squares match products at the 54-bit input limit" {
+	~a: %Ed25519.Field = [
+		i64 18014398509481983, i64 18014398509481983, i64 18014398509481983,
+		i64 18014398509481983, i64 18014398509481983
+	]
+	~sq: %Ed25519.Field = @ed25519.fe.square(~a)
+	~product: %Ed25519.Field = @ed25519.fe.mul(~a, ~a)
+	&try @ed25519.fe.equal(~sq, ~product)
+	; Distinct digits exercise every doubled cross term.
+	~a[0] = 1
+	~a[1] = 3
+	~a[2] = 11
+	~a[3] = 2251799813685248
+	~sq = @ed25519.fe.square(~a)
+	~product = @ed25519.fe.mul(~a, ~a)
+	&try @ed25519.fe.equal(~sq, ~product)
+}

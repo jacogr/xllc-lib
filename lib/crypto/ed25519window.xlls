@@ -1,0 +1,245 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+; Public variable-time double-scalar multiplication adapted from curve25519-dalek 4.1.3.
+; Copyright (c) 2016-2021 isis lovecruft
+; Copyright (c) 2016-2019 Henry de Valence
+; Portions Copyright 2017 Brian Smith
+; See LICENSE-dalek and README.md for sources, bounds and BSD-3-Clause notices.
+&import "ed25519field.xlls" { %Ed25519.Field, @ed25519.fe.add, @ed25519.fe.sub, @ed25519.fe.mul, @ed25519.fe.square }
+&import "ed25519point.xlls" { %Ed25519.Point, @ed25519.point.add }
+&import "ed25519base.xlls" { @ed25519.base.coordinate }
+
+&cfg(define = "xllc_ed25519_vector") {
+	&import "ed25519vector.xlls" { %Ed25519.Quad, @ed25519.pack4, @ed25519.unpack4, @ed25519.mixed4, @ed25519.double4 }
+}
+
+%Ed25519.Digits = &alias [257 x i8]
+%Ed25519.Niels = &struct { plus: %Ed25519.Field, minus: %Ed25519.Field, z: %Ed25519.Field, t2d: %Ed25519.Field }
+%Ed25519.Completed = &struct { x: %Ed25519.Field, y: %Ed25519.Field, z: %Ed25519.Field, t: %Ed25519.Field }
+%Ed25519.Projective = &struct { x: %Ed25519.Field, y: %Ed25519.Field, z: %Ed25519.Field }
+
+; Width 5 or 8. An extra digit retains a carry out of bit 255.
+define private %Ed25519.Digits @ed25519.naf(&const [32 x i8] ~scalar, i64 %width) {
+	~digits: %Ed25519.Digits = zeroinitializer
+	~bytes: [34 x i8] = zeroinitializer
+	~i: i64 = 0
+	; Two trailing zero bytes allow all windows through position 256.
+	&while icmp ult i64 ~i, 32 {
+		~bytes[~i] = ~scalar[~i]
+		~i = add i64 ~i, 1
+	}
+	%radix = shl i64 1, %width
+	%mask = sub i64 %radix, 1
+	%half = lshr i64 %radix, 1
+	~carry: i64 = 0
+	~i = 0
+	; Even windows shift by one and retain the incoming carry.
+	&while icmp ult i64 ~i, 257 {
+		%j = lshr i64 ~i, 3
+		%lo = zext i8 ~bytes[%j] to i64
+		%hi = zext i8 ~bytes[&(add i64 %j, 1)] to i64
+		%pair = or i64 %lo, &(shl i64 %hi, 8)
+		%bits = lshr i64 %pair, &(and i64 ~i, 7)
+		%v = add i64 ~carry, &(and i64 %bits, %mask)
+		; Recenter an odd digit and skip the following zero digits.
+		&if trunc i64 %v to i1 {
+			%negative = icmp uge i64 %v, %half
+			~carry = zext i1 %negative to i64
+			%d = select i1 %negative, i64 &(sub i64 %v, %radix), i64 %v
+			~digits[~i] = trunc i64 %d to i8
+			~i = add i64 ~i, %width
+		; An even window consumes one bit and preserves the carry.
+		} &else {
+			~i = add i64 ~i, 1
+		}
+	}
+	&ret ~digits
+}
+
+; Store the combinations used by mixed addition without an inversion.
+define private %Ed25519.Niels @ed25519.niels(&const %Ed25519.Point ~p) {
+	~twod: %Ed25519.Field = [
+		i64 1859910466990425, i64 932731440258426, i64 1072319116312658, i64 1815898335770999, i64 633789495995903
+	]
+	~q: %Ed25519.Niels
+	~q/plus = @ed25519.fe.add(~p/y, ~p/x)
+	~q/minus = @ed25519.fe.sub(~p/y, ~p/x)
+	~q/z = ~p/z
+	~q/t2d = @ed25519.fe.mul(~p/t, ~twod)
+	&ret ~q
+}
+
+; Completed coordinates represent (X/Z, Y/T). Carry only three products between bits.
+define private %Ed25519.Projective @ed25519.window.project(&const %Ed25519.Completed ~p) {
+	~q: %Ed25519.Projective
+	~q/x = @ed25519.fe.mul(~p/x, ~p/t)
+	~q/y = @ed25519.fe.mul(~p/y, ~p/z)
+	~q/z = @ed25519.fe.mul(~p/z, ~p/t)
+	&ret ~q
+}
+
+; Mixed addition and the final result also require the extended T coordinate.
+define private %Ed25519.Point @ed25519.extend(&const %Ed25519.Completed ~p) {
+	~v: %Ed25519.Projective = @ed25519.window.project(~p)
+	~q: %Ed25519.Point
+	~q/x = ~v/x
+	~q/y = ~v/y
+	~q/z = ~v/z
+	~q/t = @ed25519.fe.mul(~p/x, ~p/y)
+	&ret ~q
+}
+
+; Projective doubling uses four field squares.
+define private %Ed25519.Completed @ed25519.double(&const %Ed25519.Projective ~p) {
+	~xx: %Ed25519.Field = @ed25519.fe.square(~p/x)
+	~yy: %Ed25519.Field = @ed25519.fe.square(~p/y)
+	~zz: %Ed25519.Field = @ed25519.fe.square(~p/z)
+	~zz = @ed25519.fe.add(~zz, ~zz)
+	~sum: %Ed25519.Field = @ed25519.fe.add(~p/x, ~p/y)
+	~sum = @ed25519.fe.square(~sum)
+	~r: %Ed25519.Completed
+	~r/y = @ed25519.fe.add(~yy, ~xx)
+	~r/z = @ed25519.fe.sub(~yy, ~xx)
+	~r/x = @ed25519.fe.sub(~sum, ~r/y)
+	~r/t = @ed25519.fe.sub(~zz, ~r/z)
+	&ret ~r
+}
+
+; Negating a Niels point exchanges its first two coordinates and negates 2dT.
+define private %Ed25519.Completed @ed25519.mixed(&const %Ed25519.Point ~p, &const %Ed25519.Niels ~q, i1 %negative, i1 %affine) {
+	~pp: %Ed25519.Field = @ed25519.fe.add(~p/y, ~p/x)
+	~mm: %Ed25519.Field = @ed25519.fe.sub(~p/y, ~p/x)
+	~tt: %Ed25519.Field = @ed25519.fe.mul(~p/t, ~q/t2d)
+	~zz: %Ed25519.Field = ~p/z
+	; The fixed table has Z = 1.
+	&if !%affine { ~zz = @ed25519.fe.mul(~p/z, ~q/z) }
+	~zz = @ed25519.fe.add(~zz, ~zz)
+	~r: %Ed25519.Completed
+	; The sign is a public digit of the signature or challenge.
+	&if %negative {
+		~pp = @ed25519.fe.mul(~pp, ~q/minus)
+		~mm = @ed25519.fe.mul(~mm, ~q/plus)
+		~r/z = @ed25519.fe.sub(~zz, ~tt)
+		~r/t = @ed25519.fe.add(~zz, ~tt)
+	; Positive digits keep the Niels coordinate order and add the 2dT term.
+	} &else {
+		~pp = @ed25519.fe.mul(~pp, ~q/plus)
+		~mm = @ed25519.fe.mul(~mm, ~q/minus)
+		~r/z = @ed25519.fe.add(~zz, ~tt)
+		~r/t = @ed25519.fe.sub(~zz, ~tt)
+	}
+	~r/x = @ed25519.fe.sub(~pp, ~mm)
+	~r/y = @ed25519.fe.add(~pp, ~mm)
+	&ret ~r
+}
+
+; Nonzero digits are odd with magnitude at most 15 or 127.
+define private i64 @ed25519.odd.index(i8 %digit) {
+	%d = sext i8 %digit to i64
+	%abs = select i1 &(icmp slt i64 %d, 0), i64 &(sub i64 0, %d), i64 %d
+	&ret lshr i64 %abs, 1
+}
+
+&cfg(define = "xllc_ed25519_vector") {
+; Convert a public signed digit to the vector backend's cached form.
+define private %Ed25519.Quad @ed25519.cached4(&const %Ed25519.Niels ~q, i1 %negative) {
+	~zz: %Ed25519.Field = @ed25519.fe.add(~q/z, ~q/z)
+	; Negative digits exchange the first two coordinates and negate the last one.
+	&if %negative {
+		~zero: %Ed25519.Field = zeroinitializer
+		~t: %Ed25519.Field = @ed25519.fe.sub(~zero, ~q/t2d)
+		&ret @ed25519.pack4(~q/plus, ~q/minus, ~zz, ~t)
+	}
+	&ret @ed25519.pack4(~q/minus, ~q/plus, ~zz, ~q/t2d)
+}
+}
+
+; Compute [s]B + [h]A for the already negated public key A.
+define %Ed25519.Point @ed25519.point.joint(&const %Ed25519.Point ~a, &const [32 x i8] ~s, &const [32 x i8] ~h) {
+	~sd: %Ed25519.Digits = @ed25519.naf(~s, 8)
+	~hd: %Ed25519.Digits = @ed25519.naf(~h, 5)
+	~table: [8 x %Ed25519.Niels]
+	~twice: %Ed25519.Point = @ed25519.point.add(~a, ~a)
+	~odd: %Ed25519.Point = ~a
+	~table[0] = @ed25519.niels(~odd)
+	~i: i64 = 1
+	; Build A, 3A, ..., 15A for this verification only.
+	&while icmp ult i64 ~i, 8 {
+		~odd = @ed25519.point.add(~odd, ~twice)
+		~table[~i] = @ed25519.niels(~odd)
+		~i = add i64 ~i, 1
+	}
+	~i = 256
+	; Skip leading zeros but always process digit zero for the identity case.
+	&while icmp ne i64 ~i, 0 {
+		; Start the shared doubling loop at the first nonzero digit of either scalar.
+		&if icmp ne i8 &(or i8 ~sd[~i], ~hd[~i]), 0 { &break }
+		~i = sub i64 ~i, 1
+	}
+	&cfg(define = "xllc_ed25519_vector") {
+		~acc: %Ed25519.Quad = zeroinitializer
+		~acc[0] = <i32 0, i32 1, i32 1, i32 0>
+		; Both scalar streams share a packed extended accumulator.
+		&while true {
+			~acc = @ed25519.double4(~acc)
+			%hbit = ~hd[~i]
+			; The temporary table uses projective Niels coordinates.
+			&if icmp ne i8 %hbit, 0 {
+				%j = @ed25519.odd.index(%hbit)
+				~v: %Ed25519.Quad = @ed25519.cached4(~table[%j], &(icmp slt i8 %hbit, 0))
+				~acc = @ed25519.mixed4(~acc, ~v)
+			}
+			%sbit = ~sd[~i]
+			; Fixed odd multiples have implicit affine Z = 1.
+			&if icmp ne i8 %sbit, 0 {
+				%k = mul i64 &(@ed25519.odd.index(%sbit)), 3
+				~b: %Ed25519.Niels = zeroinitializer
+				~b/z[0] = 1
+				~b/plus = @ed25519.base.coordinate(%k)
+				~b/minus = @ed25519.base.coordinate(&(add i64 %k, 1))
+				~b/t2d = @ed25519.base.coordinate(&(add i64 %k, 2))
+				~u: %Ed25519.Quad = @ed25519.cached4(~b, &(icmp slt i8 %sbit, 0))
+				~acc = @ed25519.mixed4(~acc, ~u)
+			}
+			; Finish both signed digits before returning to scalar coordinates.
+			&if icmp eq i64 ~i, 0 { &break }
+			~i = sub i64 ~i, 1
+		}
+		&ret @ed25519.unpack4(~acc)
+	}
+	&cfg(define != "xllc_ed25519_vector") {
+		~p: %Ed25519.Projective = zeroinitializer
+		~p/y[0] = 1
+		~p/z[0] = 1
+		~r: %Ed25519.Completed
+		; Share one doubling per position between the two digit streams.
+		&while true {
+			~r = @ed25519.double(~p)
+			%hbit = ~hd[~i]
+			; Variable-base digits index the eight projective entries.
+			&if icmp ne i8 %hbit, 0 {
+				~v: %Ed25519.Point = @ed25519.extend(~r)
+				%j = @ed25519.odd.index(%hbit)
+				~r = @ed25519.mixed(~v, ~table[%j], &(icmp slt i8 %hbit, 0), false)
+			}
+			%sbit = ~sd[~i]
+			; Base digits index the 64 affine entries, three fields each.
+			&if icmp ne i8 %sbit, 0 {
+				~u: %Ed25519.Point = @ed25519.extend(~r)
+				%k = mul i64 &(@ed25519.odd.index(%sbit)), 3
+				~b: %Ed25519.Niels = zeroinitializer
+				~b/plus = @ed25519.base.coordinate(%k)
+				~b/minus = @ed25519.base.coordinate(&(add i64 %k, 1))
+				~b/t2d = @ed25519.base.coordinate(&(add i64 %k, 2))
+				~r = @ed25519.mixed(~u, ~b, &(icmp slt i8 %sbit, 0), true)
+			}
+			; The last result goes directly to extended coordinates.
+			&if icmp eq i64 ~i, 0 { &break }
+			~p = @ed25519.window.project(~r)
+			~i = sub i64 ~i, 1
+		}
+		&ret @ed25519.extend(~r)
+	}
+}
