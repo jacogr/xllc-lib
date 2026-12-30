@@ -50,3 +50,6 @@ clang -O3 "${extra[@]}" -I"$c" "$src/compare.c" "$out/bridge.o" "$c"/blake3{,_di
 	echo '~~~'
 	echo
 } | tee "$out/summary.md"
+
+# Trial only. Keep the candidate measurements separate from the benchmark.
+python3 -u "$src/trial.py" | tee "$out/trial.log"
