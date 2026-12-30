@@ -86,13 +86,11 @@ The constructor reports `borrowed_sources: [0]`. Only `@local` reports
 `borrow_escape`. Supply storage from the caller or return independent
 contents to keep the bytes alive.
 
-Treat these findings as guidance. Rebuilding a view from a local copy
-of a caller's slice can make the compiler flag the copy's `data` field
-even though the caller still owns the bytes. A subslice, element pointer
-or reader view can also lose the link to the original bytes. The current
-analysis can mistake a temporary descriptor or cursor for the backing
-storage, so `@slice.sub`, `@slice.at`, `@reader.from`, `@reader.peek` and
-`@reader.take` remain unannotated.
+`@slice.at` and `@slice.sub` declare `&borrowed(%view/data[])`. The final
+`[]` selects the storage behind the pointer. A local copy of the descriptor
+can go out of scope while that storage remains live. These findings are
+advisory. The compiler can lose track of storage through raw pointers or
+calls without a borrowed result contract.
 
 A `%Slice(&const T)` protects its elements through either operation.
 Use `@slice.from<&const i32>` to restrict access to mutable words.
@@ -132,6 +130,17 @@ This module imports `endian`. Pass the [LLVM binding root](#llvm-fixtures) when 
 starts at byte position zero. Keep the input alive while using the reader
 or any view returned by it. `@reader.remaining` and `@reader.empty` report
 the available input.
+
+`@reader.from` borrows `%bytes/data[]`. On success, `@reader.peek` and
+`@reader.take` borrow the same bytes through `%reader/bytes/data[]` and
+`~reader/bytes/data[]` respectively. The [inspection example](tests/inspect/reader.xlls)
+returns an element of caller storage after advancing a temporary cursor.
+Only `@local.prefix` returns a view into an expired local array.
+
+```sh
+xllc inspect tests/inspect/reader.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @caller.element
+xllc inspect tests/inspect/reader.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @local.prefix
+```
 
 - `@reader.peek(reader, count)` returns a borrowed prefix at the current
   position. `@reader.take(reader, count)` returns the same borrowed range
