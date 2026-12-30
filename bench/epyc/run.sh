@@ -45,11 +45,17 @@ link() {
     llvm-nm -n "$out/$program" | grep -E ' (xllc_verify|candidate_verify|zebra_verify|ed25519.point.joint)$'
     "$out/$program" | tee "$out/$program.txt"
 }
+# Keep each process on the same allowed logical CPU through the controls.
+cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
+taskset -pc "$cpu" "$$"
 echo 'bytes round baseline zebra openssl (us/call)'
 link stock "$src/compare.c" "$src/openssl.c" "$out/baseline.o"
 echo 'bytes round baseline zebra openssl candidate (us/call)'
 link paired "$out/paired.c" "$src/openssl.c" "$out/baseline.local.o" "$out/renamed.o"
 link reversed "$out/paired.c" "$src/openssl.c" "$out/renamed.o" "$out/baseline.local.o"
+# Same implementation twice at different addresses to estimate placement noise.
+llvm-objcopy --redefine-sym=xllc_verify=candidate_verify "$out/baseline.local.o" "$out/twin.o"
+link identical "$out/paired.c" "$src/openssl.c" "$out/baseline.local.o" "$out/twin.o"
 for opt in 0 3; do
     "$XLLC" test "$out/tests/crypto" -I "llvm=$LLVM_BINDINGS_DIR" -O"$opt"
 done
