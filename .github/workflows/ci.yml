@@ -24,7 +24,8 @@ jobs:
       - id: select
         shell: bash
         run: |
-          version=$(curl -fsSL --retry 4 --retry-all-errors "$RELEASES/nightly/version.txt")
+          # Read the rolling pointer once per run, even just after a nightly changes.
+          version=$(curl -fsSL --retry 4 --retry-all-errors "$RELEASES/nightly/version.txt?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]{6}\.[0-9]{4}-[0-9a-f]{7}$ ]] || {
             echo "Invalid xllc nightly version" >&2
             exit 1
@@ -105,6 +106,12 @@ jobs:
         run: make test-libc BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc"
       - name: Run endian and cursor tests with only the LLVM root
         run: make test-llvm LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
+      - name: Verify the portable SHA paths on Apple silicon
+        if: runner.os == 'macOS'
+        run: |
+          for hash in sha256 sha512; do
+            "$XLLC" test "tests/crypto/$hash.xlls" -O3 --clang-arg=-mcpu=generic -I "llvm=$PWD/build/xllc-bindings/bindings/llvm"
+          done
       - name: Run JSON reader tests with both binding roots
         run: make test-json-reader BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc" LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
 

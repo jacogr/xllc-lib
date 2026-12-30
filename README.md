@@ -863,12 +863,9 @@ For SHA-512 alone, import `@sha512` from `<lib:hashing/sha512>`.
 Pass a `%Bytes` input and a writable `[64 x i8]` output. Both imports use
 the same SHA-512 implementation and need no compiler defines.
 
-On Darwin ARM64, SHA-512 and Ed25519 verification require the Apple M1
-instruction baseline, including ARM SHA-512. Keep that baseline when
-compiling saved LLVM IR or bitcode. Overrides such as `-mcpu=generic`
-and `-mcpu=apple-m1+nosha3` are unsupported and can fail during backend
-instruction selection even if bitcode emission succeeds. Other supported
-targets, including Linux ARM64, use the portable compressor.
+On AArch64, SHA-512 and Ed25519 verification use the ARM compressor
+when Clang defines `__ARM_FEATURE_SHA512`. Otherwise they use the portable
+compressor. See [SHA target selection](#sha-target-selection).
 
 ## BLAKE2b-256
 
@@ -950,12 +947,8 @@ and SHA-512 requires fewer than 2^128 bits. Both return big-endian words.
 For one-shot SHA-256, import `@sha256` from `<lib:hashing/sha256>` and
 pass a `%Bytes` input and a mutable `[32 x i8]` output. No defines are required.
 
-On Darwin ARM64, both one-shot and streaming SHA-256 require the Apple M1
-instruction baseline, including ARM SHA-256. Keep that baseline when
-compiling saved LLVM IR or bitcode. Overrides such as `-mcpu=generic`
-and `-mcpu=apple-m1+nosha2` are unsupported and can fail during backend
-instruction selection. Other supported targets, including Linux ARM64,
-use the portable compressor.
+On AArch64, one-shot and streaming SHA-256 use the ARM compressor when
+Clang defines `__ARM_FEATURE_SHA2`. Otherwise they use the portable compressor.
 
 The result of `finish` is a read-only view into the state. Copy the
 bytes before reusing or dropping the state. Every method invalidates
@@ -973,10 +966,23 @@ xllc inspect tests/inspect/digest.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @up
 xllc inspect tests/inspect/digest.xlls -I "llvm=$LLVM_BINDINGS_DIR" --symbol @fresh
 ```
 
+### SHA target selection
+
+Use an XLLC nightly with `&cfg(feature = "...")` support. Both algorithms
+select their compressor at compile time from the target’s Clang macros.
+No extra flags or runtime CPU check are needed. A generic ARM64 target can
+use the portable implementation even on a machine with SHA instructions.
+
+Use matching target and machine options for inspection, builds and later
+compilation of saved IR or bitcode. For example, `--clang-arg=-mcpu=generic`
+selects the portable implementations on Apple silicon. Clear the working
+directory’s `.xllc-cache` after replacing Clang in place or moving a native
+build between CPUs.
+
 ## Run the fixtures
 
 Install a [published xllc nightly](https://github.com/jacogr/xllc/releases/tag/nightly)
-with aligned record support (verified with `0.0.261228.2054-5408478`) and a native
+with target feature guards (verified with `0.0.261230.1721-807e077`) and a native
 LLVM toolchain with Clang. Run `make test` with `xllc` on
 `PATH`, or point Make at a local executable and LLVM tools directory.
 
