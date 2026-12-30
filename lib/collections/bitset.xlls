@@ -38,11 +38,14 @@ define &borrowed(%words/data[]) ?%BitSet @bitset.from(%Slice(i64) %words, i64 %b
 	&ret ~set
 }
 
+; The low six index bits select a shift from 0 to 63 within one word.
 define private i64 @bitset.mask(i64 %index) {
 	&ret shl i64 1, &(and i64 %index, 63)
 }
 
+; Test membership without reading outside the logical bit range.
 define i1 @bitset.contains(%BitSet %set, i64 %index) {
+	; An empty set may have a null data pointer.
 	&if icmp uge i64 %index, %set/len { &try false }
 	%word = lshr i64 %index, 6
 	%bit = and i64 %set/data[%word], &(@bitset.mask(%index))
@@ -51,6 +54,7 @@ define i1 @bitset.contains(%BitSet %set, i64 %index) {
 
 ; Both updates return success for any in-range index, including repeated calls.
 define i1 @bitset.set(%BitSet %set, i64 %index) {
+	; Reject padding bits even when the last word has space.
 	&if icmp uge i64 %index, %set/len { &try false }
 	%word = lshr i64 %index, 6
 	%set/data[%word] = or i64 %set/data[%word], &(@bitset.mask(%index))
@@ -58,6 +62,7 @@ define i1 @bitset.set(%BitSet %set, i64 %index) {
 }
 
 define i1 @bitset.unset(%BitSet %set, i64 %index) {
+	; Check before projecting the word so a failed removal writes nothing.
 	&if icmp uge i64 %index, %set/len { &try false }
 	%word = lshr i64 %index, 6
 	%keep = xor i64 &(@bitset.mask(%index)), -1
@@ -77,7 +82,9 @@ define i1 @bitset.unset(%BitSet %set, i64 %index) {
 &test "short buffers reject even maximal counts before clearing" {
 	~word: i64 = 42
 	%words = @slice.from(&addr(~word), 1)
+	; Neither failed construction may disturb the original word.
 	&if %short = @bitset.from(%words, 65) { &try false }
+	; Rounding a maximal count must not wrap to zero words.
 	&if %huge = @bitset.from(%words, -1) { &try false }
 	&try icmp eq i64 ~word, 42
 }
