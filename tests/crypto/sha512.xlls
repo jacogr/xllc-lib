@@ -1,0 +1,63 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+&import "../../lib/hashing/sha512.xlls" { @sha512, @sha512.parts }
+&import "../../lib/slice.xlls" { %Bytes, @slice.from, @slice.sub }
+&import "../../lib/str.xlls" { @str.equal }
+
+; Compare one contiguous input and the same bytes split at two boundaries.
+define private i1 @answer(%Bytes %input, i64 %a, i64 %b, %Bytes %expected) {
+	~one: [64 x i8]
+	~parts: [64 x i8]
+	@sha512(%input, ~one)
+	&try @str.equal(@slice.from<&const i8>(&addr(~one[0]), 64), %expected)
+	%first = &try(success) @slice.sub(%input, 0, %a)
+	%second = &try(success) @slice.sub(%input, %a, &(sub i64 %b, %a))
+	%last = &try(success) @slice.sub(%input, %b, &(sub i64 %input/len, %b))
+	@sha512.parts(%first, %second, %last, ~parts)
+	&ret @str.equal(@slice.from<&const i8>(&addr(~parts[0]), 64), %expected)
+}
+
+&test "SHA-512 empty and abc known answers" {
+	~empty: %Bytes = zeroinitializer
+	&try @answer(~empty, 0, 0,
+		&s"\CF\83\E1\35\7E\EF\B8\BD\F1\54\28\50\D6\6D\80\07\D6\20\E4\05\0B\57\15\DC\83\F4\A9\21\D3\6C\E9\CE\47\D0\D1\3C\5D\85\F2\B0\FF\83\18\D2\87\7E\EC\2F\63\B9\31\BD\47\41\7A\81\A5\38\32\7A\F9\27\DA\3E")
+	&try @answer(&s"abc", 1, 2,
+		&s"\DD\AF\35\A1\93\61\7A\BA\CC\41\73\49\AE\20\41\31\12\E6\FA\4E\89\A9\7E\A2\0A\9E\EE\E6\4B\55\D3\9A\21\92\99\2A\27\4F\C1\A8\36\BA\3C\23\A3\FE\EB\BD\45\4D\44\23\64\3C\E8\0E\2A\9A\C9\4F\A5\4C\A4\9F")
+}
+
+&test "SHA-512 handles unaligned spans and both sides of padding and block boundaries" {
+	~data: [386 x i8]
+	~i: i64 = 0
+	; Generate the input to hashlib.sha512(bytes(i % 256 for i in range(n))).
+	&while icmp ult i64 ~i, 385 {
+		~data[&(add i64 ~i, 1)] = trunc i64 ~i to i8
+		~i = add i64 ~i, 1
+	}
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 111), 32, 64,
+		&s"\A1\A1\11\44\9B\19\8D\9B\1F\53\8B\AD\7F\3F\C1\02\2B\3A\5B\1A\5E\90\A0\BC\86\0D\E8\51\27\46\CB\C3\15\99\E6\C8\34\DE\3A\32\35\32\7A\F0\B5\1F\F5\7B\F7\AC\F1\97\4A\73\01\4D\9C\39\53\81\2E\DC\7C\8D")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 112), 32, 64,
+		&s"\C5\FB\D7\31\D1\9D\2A\E1\18\0F\00\1B\E7\2C\2C\1A\AB\A1\D7\B0\94\B3\74\88\80\E2\45\93\B8\E1\17\A7\50\E1\1C\1B\D8\67\CC\2F\96\DA\CE\8C\8B\74\AB\D2\D5\C4\F2\36\BE\44\4E\77\D3\0D\19\16\17\40\70\B9")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 127), 0, 127,
+		&s"\EA\B8\96\74\FE\AA\34\E2\7A\EB\EE\FF\3C\0A\4D\70\07\0B\B8\72\D5\E9\F1\86\CF\1D\BB\DE\E5\17\B6\E3\57\24\D6\29\FF\02\5A\5B\07\18\5E\91\1A\DA\7E\3C\8A\CF\83\0A\A0\E4\F7\17\77\BD\2D\44\F5\04\F7\F0")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 128), 32, 64,
+		&s"\1D\FF\D5\E3\AD\B7\1D\45\D2\24\59\39\66\55\21\AE\00\1A\31\7A\03\72\0A\45\73\2B\A1\90\0C\A3\B8\35\1F\C5\C9\B4\CA\51\3E\BA\6F\80\BC\7B\1D\1F\DA\D4\AB\D1\34\91\CB\82\4D\61\B0\8D\8C\0E\15\61\B3\F7")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 129), 127, 128,
+		&s"\1D\9D\A5\7F\BB\DA\B0\9A\FB\35\06\AB\2D\22\3D\06\10\9D\65\C1\C8\AD\19\7F\50\13\8F\71\4B\C4\C3\F2\FE\57\87\92\26\39\C6\80\AC\AD\1C\65\1F\95\59\90\42\59\54\CE\2C\BA\0C\5C\C8\3F\26\67\D8\78\EB\0F")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 239), 129, 130,
+		&s"\CB\4C\7F\D5\22\75\6D\57\81\AD\3A\4F\59\0A\1D\86\29\06\B9\60\E7\72\01\36\CB\3F\B3\6B\56\3C\AA\1E\A5\68\91\34\29\1F\A7\9C\80\CC\C2\B4\09\2B\41\DF\32\EB\DC\B3\6D\BE\79\DB\48\34\40\22\8C\16\22\A8")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 240), 128, 240,
+		&s"\6C\48\46\6C\9F\6C\07\E4\AB\76\2C\69\6B\7E\EB\35\CF\E2\36\FC\A7\36\83\E5\FA\B8\73\AC\34\89\B4\D2\EB\3D\7A\FC\CE\7E\81\65\DB\BF\37\AD\ED\3B\5B\0C\88\9C\0B\7E\0F\17\90\A8\33\0D\86\77\42\9D\91\A5")
+	&try @answer(@slice.from<&const i8>(&addr(~data[1]), 385), 17, 278,
+		&s"\A9\49\27\E0\1D\E5\BA\5C\1A\76\4D\0B\01\0C\4D\DB\78\4D\99\78\3A\FB\3E\4A\8C\BD\CC\4D\5E\92\58\7E\79\0F\32\13\1B\77\6E\7C\6B\26\63\44\8C\E9\36\96\33\17\DB\52\67\7F\52\7D\D9\53\87\87\B5\21\BE\AF")
+}
+
+&test "SHA-512 a middle span fills one block and leaves a partial tail" {
+	~out: [64 x i8]
+	~prefix: %Bytes = &s"0123456789abcdef0123456789abcdef"
+	~middle: %Bytes = &s"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	@sha512.parts(~prefix, ~middle, ~prefix, ~out)
+	&try @str.equal(@slice.from<&const i8>(&addr(~out[0]), 64),
+		&s"\4B\23\42\15\D1\4E\93\28\97\88\BC\9B\BB\AF\98\E2\2E\0E\EC\0A\F6\BC\F5\39\17\24\DF\E5\D4\18\27\1F\37\8D\B5\50\1C\C1\12\3C\12\F6\2F\EE\C6\03\39\46\67\E9\AC\25\C3\50\DB\23\85\86\57\05\1E\44\A4\4A")
+}

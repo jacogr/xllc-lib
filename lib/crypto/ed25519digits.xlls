@@ -1,0 +1,20 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+; Public variable-time double-scalar multiplication adapted from curve25519-dalek 4.1.3.
+; Copyright (c) 2016-2021 isis lovecruft
+; Copyright (c) 2016-2019 Henry de Valence
+; Portions Copyright 2017 Brian Smith
+; See LICENSE-dalek and README.md for sources, bounds and BSD-3-Clause notices.
+&import "ed25519field.xlls" { %Ed25519.Field }
+
+%Ed25519.Digits = &alias [257 x i8]
+%Ed25519.Niels = &struct { plus: %Ed25519.Field, minus: %Ed25519.Field, z: %Ed25519.Field, t2d: %Ed25519.Field }
+
+; Nonzero digits are odd with magnitude at most 15 or 127.
+define internal i64 @ed25519.odd.index(i8 %digit) {
+	%d = sext i8 %digit to i64
+	%abs = select i1 &(icmp slt i64 %d, 0), i64 &(sub i64 0, %d), i64 %d
+	&ret lshr i64 %abs, 1
+}

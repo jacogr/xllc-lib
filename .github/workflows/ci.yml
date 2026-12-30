@@ -38,7 +38,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
+      matrix: &platforms
         include:
           - platform: linux-x86_64
             runner: ubuntu-26.04
@@ -49,18 +49,21 @@ jobs:
           - platform: darwin-arm64
             runner: macos-26
             llvm: /opt/homebrew/opt/llvm@22/bin
-    env:
+    env: &toolchain
       LLVM_BIN: ${{ matrix.llvm }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Install LLVM 22 on Apple silicon
+      - &install
+        name: Install LLVM 22 on Apple silicon
         if: runner.os == 'macOS'
         run: |
           brew install llvm@22
           echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
-      - name: Download and verify xllc
+      - &download
+        name: Download and verify xllc
         shell: bash
         env:
           VERSION: ${{ needs.nightly.outputs.version }}
@@ -83,13 +86,15 @@ jobs:
           echo "$actual"
           [[ $actual == "xllc $VERSION" ]]
           echo "XLLC=$compiler" >> "$GITHUB_ENV"
-      - name: Verify the host toolchain
+      - &tools
+        name: Verify the host toolchain
         run: |
           uname -sm
           "$LLVM_BIN/clang" --version
       - name: Run core fixtures without bindings
         run: make test-core
-      - name: Check out the consolidated bindings
+      - &bindings
+        name: Check out the consolidated bindings
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: jacogr/xllc-bindings
@@ -102,3 +107,22 @@ jobs:
         run: make test-llvm LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
       - name: Run JSON reader tests with both binding roots
         run: make test-json-reader BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc" LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
+
+  bench:
+    needs: nightly
+    name: Bench / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: *platforms
+    env: *toolchain
+    steps:
+      - *checkout
+      - *install
+      - *download
+      - *tools
+      - *bindings
+      - name: Run benchmarks
+        run: |
+          make bench LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
+          cat build/bench/*/summary.md >> "$GITHUB_STEP_SUMMARY"

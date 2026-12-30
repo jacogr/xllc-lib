@@ -1,0 +1,43 @@
+; Copyright (c) 2026 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Adapted from Ragnaröx. Copyright (c) 2026 ragnarox contributors.
+
+; Gray Paper v0.8.1 notation.tex, RFC 8032 section 5.1.7 and ZIP 215.
+&import "../slice.xlls" { %Bytes, @slice.from }
+&import "../hashing/sha512.xlls" { @sha512.parts }
+&import "ed25519scalar.xlls" { %Ed25519.Scalar, @ed25519.scalar.canonical, @ed25519.scalar.reduce }
+&import "ed25519window.xlls" { @ed25519.point.joint }
+&import "ed25519point.xlls" { %Ed25519.Point, @ed25519.point.negative, @ed25519.point.add, @ed25519.point.clears }
+
+; Verify a public Ed25519 signature with the cofactored ZIP-215 equation.
+define i1 @ed25519.verify(%Bytes %key, %Bytes %message, %Bytes %signature) {
+	; Validate both widths before indexing or hashing.
+	&if icmp ne i64 %key/len, 32 { &ret false }
+	; The two signature halves are R and S, in that order.
+	&if icmp ne i64 %signature/len, 64 { &ret false }
+	%encoded = @slice.from<&const i8>(%signature/data, 32)
+	~s: %Ed25519.Scalar
+	~i: i64 = 0
+	; Keep S separate from the reduced challenge.
+	&while icmp ult i64 ~i, 32 {
+		~s[~i] = %signature/data[&(add i64 ~i, 32)]
+		~i = add i64 ~i, 1
+	}
+	; S must already be canonical, even when the points are not.
+	&if !@ed25519.scalar.canonical(~s) { &ret false }
+	; Both encodings must give points on the curve.
+	&if %valid = @ed25519.equation(%key, %message, %encoded, ~s) { &ret %valid }
+	&ret false
+}
+
+; Hash the exact wire encodings before comparing the cofactored points.
+define private ?i1 @ed25519.equation(%Bytes %key, %Bytes %message, %Bytes %encoded, &const %Ed25519.Scalar ~s) {
+	~a: %Ed25519.Point = &try @ed25519.point.negative(%key)
+	~r: %Ed25519.Point = &try @ed25519.point.negative(%encoded)
+	~digest: [64 x i8]
+	@sha512.parts(%encoded, %key, %message, ~digest)
+	~h: %Ed25519.Scalar = @ed25519.scalar.reduce(~digest)
+	~sum: %Ed25519.Point = @ed25519.point.joint(~a, ~s, ~h)
+	~diff: %Ed25519.Point = @ed25519.point.add(~sum, ~r)
+	&ret @ed25519.point.clears(~diff)
+}

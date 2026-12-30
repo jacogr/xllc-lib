@@ -1,0 +1,12 @@
+; Copyright (c) 2026 xllc contributors
+; Copyright (c) 2026 ragnarox contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/slice.xlls" { @slice.from }
+&import "../../lib/crypto/ed25519.xlls" { @ed25519.verify }
+
+; Borrow three exact arrays for one host call, including zero-length inputs.
+define i1 @xllc_verify(ptr(&const i8) %key, i64 %kl, ptr(&const i8) %sig, i64 %sl, ptr(&const i8) %msg, i64 %ml) {
+	&ret @ed25519.verify(@slice.from<&const i8>(%key, %kl), @slice.from<&const i8>(%msg, %ml),
+		@slice.from<&const i8>(%sig, %sl))
+}
