@@ -1,31 +1,13 @@
-; Copyright (c) 2026 xllc contributors
+; Copyright (c) 2026, 2027 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
 &import "../size.xlls" { @size.add }
-&import "../str.xlls" { %Str, @str.equal, @str.hash }
+&import "../str.xlls" { %Str, @str.hash }
 &import "../memory/heap.xlls" { @heap.zero, @heap.release }
+&include "index_type.xlls"
+&include "index_slot.xlls"
 
-; Keys borrow immutable bytes until destruction. Zero denotes a vacant slot,
-; leaving every nonnegative signed ID representable as its unsigned successor.
-%Index.Entry = &struct { key: %Str, hash: i64, encoded: i64 }
 %Index = &struct { data: ptr(%Index.Entry), len: i64, cap: i64 }
-
-; Find a matching or vacant slot in a nonempty power-of-two allocation.
-; No deletions and spare capacity guarantee a terminating vacant slot.
-define private i64 @index.slot(ptr(%Index.Entry) %data, i64 %cap, %Str %key, i64 %hash) {
-	%mask = sub i64 %cap, 1
-	~pos: i64 = and i64 %hash, %mask
-	; Probe across the end of the allocation without leaving its bounds.
-	&while icmp ne i64 %data[~pos]/encoded, 0 {
-		; Compare payloads only after the cached hash matches.
-		&if icmp eq i64 %data[~pos]/hash, %hash {
-			; Hash equality alone cannot establish key equality.
-			&if @str.equal(%data[~pos]/key, %key) { &ret ~pos }
-		}
-		~pos = and i64 &(add i64 ~pos, 1), %mask
-	}
-	&ret ~pos
-}
 
 ; Return the first ID or -1. A vacant slot decodes directly to -1.
 define i64 @index.find(&const %Index ~table, %Str %key) {

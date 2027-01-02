@@ -1,4 +1,4 @@
-; Copyright (c) 2026 xllc contributors
+; Copyright (c) 2026, 2027 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
 &import "../../lib/size.xlls" { &Size.Max }
@@ -35,6 +35,21 @@ define private i1 @test.full(&ref %StringSet ~set, &ref %Arena ~arena, %Str %key
 	; The index must retain the first backing bytes too.
 	&try icmp eq i64 &(@index.find(~set/index, &s"a")), 0
 	&ret icmp eq ptr ~arena/head, null
+}
+
+; Reject descriptor growth before touching the occupied index. The checked
+; size path rejects the impossible capacity without an allocator hook.
+define private i1 @test.descriptors(&ref %StringSet ~set) {
+	%cap = ~set/items/cap
+	%slots = ~set/index/data
+	~set/items/cap = &Size.Max
+	%failed = @string_set.insert(~set, &"retry")
+	~set/items/cap = %cap
+	&try icmp eq i64 %failed, -1
+	&try icmp eq ptr ~set/index/data, %slots
+	&try icmp eq i64 ~set/index/len, 8
+	&try icmp eq i64 ~set/items/len, 8
+	&ret icmp eq i64 &(@index.find(~set/index, &"retry")), -1
 }
 
 ; Force the checked index count to fail after descriptor growth, then retry.
@@ -105,6 +120,39 @@ define private i1 @test.scratch(&ref %StringSet ~set, &ref %Arena ~arena) {
 	&ret icmp eq i64 ~set/index/len, 74
 }
 
+; The first three keys collide at slot 15 and wrap to slots 0 and 1.
+; The thirteenth key also starts at 15 before the mask changes.
+define private i1 @test.wrap(%Str %keys) {
+	~set: %StringSet = zeroinitializer
+	~arena: %Arena = zeroinitializer
+	&defer @arena.destroy(~arena)
+	&defer @string_set.destroy(~set)
+	~i: i64 = 0
+	&while icmp ult i64 ~i, 12 {
+		%key = @str.slice(%keys, ~i, &(add i64 ~i, 1))
+		&try icmp eq i64 &(@string_set.insert(~set, %key)), ~i
+		~i = add i64 ~i, 1
+	}
+	&try icmp eq i64 ~set/index/data[15]/encoded, 1
+	&try icmp eq i64 ~set/index/data[0]/encoded, 2
+	&try icmp eq i64 ~set/index/data[1]/encoded, 3
+	%slots = ~set/index/data
+	&try icmp eq i64 &(@string_set.insert(~set, &"@")), 1
+	&try icmp eq i64 &(@string_set.intern(~set, ~arena, &"P")), 2
+	&try icmp eq ptr ~arena/head, null
+	&try icmp eq ptr ~set/index/data, %slots
+	&try icmp eq i64 &(@string_set.intern(~set, ~arena, &"p")), 12
+	&try icmp eq i64 ~set/index/cap, 32
+	~i = 0
+	&while icmp ult i64 ~i, 13 {
+		%original = @str.slice(%keys, ~i, &(add i64 ~i, 1))
+		&try @str.equal(~set/items/data[~i], %original)
+		&try icmp eq i64 &(@index.find(~set/index, %original)), ~i
+		~i = add i64 ~i, 1
+	}
+	&ret true
+}
+
 ; Keep both backing stores alive until the borrowing set has been released.
 define i32 @main() {
 	~set: %StringSet = zeroinitializer
@@ -113,10 +161,12 @@ define i32 @main() {
 	&defer @string_set.destroy(~set)
 	; Exercise the threshold before any resize.
 	&if !@test.full(~set, ~arena, &s"a\00bcdefg") { &ret 1 }
+	&if !@test.descriptors(~set) { &ret 6 }
 	; Retry after a failed insertion into a live set.
 	&if !@test.failure(~set) { &ret 2 }
 	; Check temporary storage and ordered iteration across resizes.
 	&if !@test.scratch(~set, ~arena) { &ret 3 }
+	&if !@test.wrap(&"0@Pabcdefghip") { &ret 7 }
 	@string_set.destroy(~set)
 	; Deferred destruction will also exercise the empty state.
 	&if icmp ne ptr ~set/items/data, null { &ret 4 }

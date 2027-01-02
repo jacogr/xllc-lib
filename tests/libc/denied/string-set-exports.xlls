@@ -1,0 +1,5 @@
+; Copyright (c) 2026, 2027 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+; StringSet must not re-export the public Index API.
+&import "../../../lib/collections/string_set.xlls" { @index.find }
