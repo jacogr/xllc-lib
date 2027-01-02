@@ -1,0 +1,22 @@
+; Copyright (c) 2026, 2027 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../str.xlls" { %Str, @str.equal }
+&import "index_type.xlls" { %Index.Entry }
+
+; Find a matching or vacant slot in a nonempty power-of-two allocation.
+; No deletions and spare capacity guarantee a terminating vacant slot.
+define internal i64 @index.slot(ptr(&const %Index.Entry) %data, i64 %cap, %Str %key, i64 %hash) {
+	%mask = sub i64 %cap, 1
+	~pos: i64 = and i64 %hash, %mask
+	; Probe across the end of the allocation without leaving its bounds.
+	&while icmp ne i64 %data[~pos]/encoded, 0 {
+		; Compare payloads only after the cached hash matches.
+		&if icmp eq i64 %data[~pos]/hash, %hash {
+			; Hash equality alone cannot establish key equality.
+			&if @str.equal(%data[~pos]/key, %key) { &ret ~pos }
+		}
+		~pos = and i64 &(add i64 ~pos, 1), %mask
+	}
+	&ret ~pos
+}

@@ -1,52 +1,64 @@
-; Copyright (c) 2026 xllc contributors
+; Copyright (c) 2026, 2027 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
 &import "../array.xlls" { %Array, @array.reserve }
 &import "../memory/arena.xlls" { %Arena, @arena.alloc }
 &import "../memory/heap.xlls" { @heap.release }
-&import "../str.xlls" { %Str }
-&import "index.xlls" { %Index, @index.find, @index.insert, @index.destroy }
+&import "../str.xlls" { %Str, @str.hash }
+&import "index.xlls" { %Index, @index.reserve, @index.destroy }
+&include "index_slot.xlls"
 &import <string.h> { @memcpy }
 
 ; Store descriptors in first insertion order. IDs survive growth, slot addresses do not.
 %StringSet = &struct { items: %Array(%Str), index: %Index }
 
-; The caller has already checked absence and secured immutable key bytes.
-define private i64 @string_set.publish(&ref %StringSet ~set, %Str %key) {
+; Keep the slot local. Only index growth invalidates it.
+define private i64 @string_set.add(&ref %StringSet ~set, %Str ~key, ptr(%Arena) %arena) {
+	%hash = @str.hash(~key)
+	%cap = ~set/index/cap
+	~pos: i64
+	&if icmp ne i64 %cap, 0 {
+		~pos = @index.slot(~set/index/data, %cap, ~key, %hash)
+		%encoded = ~set/index/data[~pos]/encoded
+		&if icmp ne i64 %encoded, 0 { &ret sub i64 %encoded, 1 }
+	}
+
+	; Only fresh interned keys need stable bytes.
+	&if icmp ne ptr %arena, null {
+		&if icmp eq i64 ~key/len, 0 { ~key = zeroinitializer } &else {
+			%data = @arena.alloc<i8>(%arena[], ~key/len)
+			&if icmp eq ptr %data, null { &ret -1 }
+			@memcpy(%data, ~key/data, ~key/len)
+			~key/data = %data
+		}
+	}
 	%id = ~set/items/len
-	; Reserve without changing the length. A failed index insert may leave spare capacity.
 	&if !@array.reserve(~set/items/data, ~set/items/cap, %id, 1) { &ret -1 }
-	~previous: i64
-	; Only commit the ordered entry once the index has accepted its ID.
-	&if !@index.insert(~set/index, %key, %id, ~previous) { &ret -1 }
-	~set/items/data[%id] = %key
-	~set/items/len = add i64 %id, 1
+	; Reserve proves id + 1 fits. Both lengths must advance together.
+	&if icmp ne i64 ~set/index/len, %id { &ret -1 }
+	%count = add i64 %id, 1
+	&if !@index.reserve(~set/index, %count) { &ret -1 }
+	&if icmp ne i64 ~set/index/cap, %cap {
+		~pos = @index.slot(~set/index/data, ~set/index/cap, ~key, %hash)
+	}
+	; As in index.insert, a nonzero successor marks occupancy.
+	~set/index/data[~pos]/key = ~key
+	~set/index/data[~pos]/hash = %hash
+	~set/index/data[~pos]/encoded = %count
+	~set/index/len = %count
+	~set/items/data[%id] = ~key
+	~set/items/len = %count
 	&ret %id
 }
 
 ; Borrow immutable bytes until destruction. Return the first ID or -1 on failure.
 define i64 @string_set.insert(&ref %StringSet ~set, %Str %key) {
-	%id = @index.find(~set/index, %key)
-	; Never grow either allocation or replace the original bytes for a duplicate.
-	&if icmp sge i64 %id, 0 { &ret %id }
-	&ret @string_set.publish(~set, %key)
+	&ret @string_set.add(~set, %key, null)
 }
 
 ; Copy new temporary bytes into an arena that outlives the set.
 define i64 @string_set.intern(&ref %StringSet ~set, &ref %Arena ~arena, %Str %key) {
-	%id = @index.find(~set/index, %key)
-	; A repeated spelling needs no arena allocation.
-	&if icmp sge i64 %id, 0 { &ret %id }
-	; Even an unused pointer into scratch storage must not escape.
-	&if icmp eq i64 %key/len, 0 { &ret @string_set.publish(~set, zeroinitializer) }
-	%data = @arena.alloc<i8>(~arena, %key/len)
-	; The arena retains any copied bytes if later container growth fails.
-	&if icmp eq ptr %data, null { &ret -1 }
-	@memcpy(%data, %key/data, %key/len)
-	~stable: %Str
-	~stable/data = %data
-	~stable/len = %key/len
-	&ret @string_set.publish(~set, ~stable)
+	&ret @string_set.add(~set, %key, &addr(~arena))
 }
 
 ; Release only descriptors and index slots, before releasing the backing bytes.

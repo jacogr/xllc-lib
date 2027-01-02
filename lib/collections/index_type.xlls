@@ -1,0 +1,8 @@
+; Copyright (c) 2026, 2027 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../str.xlls" { %Str }
+
+; Keys borrow immutable bytes until destruction. Zero denotes a vacant slot,
+; leaving every nonnegative signed ID representable as its unsigned successor.
+%Index.Entry = &struct { key: %Str, hash: i64, encoded: i64 }
