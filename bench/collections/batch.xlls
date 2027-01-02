@@ -1,0 +1,89 @@
+; Copyright (c) 2026, 2027 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../../lib/collections/string_set.xlls" { %StringSet, @string_set.insert, @string_set.intern, @string_set.destroy }
+&import "../../lib/collections/index.xlls" { @index.find }
+&import "../../lib/collections/set.xlls" { %Set, @set.insert, @set.contains, @set.destroy }
+&import "../../lib/key.xlls" { %Key }
+&import "../../lib/memory/arena.xlls" { %Arena, @arena.destroy }
+&import "../../lib/str.xlls" { %Str, @str.equal, @str.hash }
+
+declare i64 @bench_clock()
+
+; The fixture chooses colliding initial buckets using the actual library hash.
+define i64 @bench_hash(ptr(%Str) %key) {
+	&ret @str.hash(%key[])
+}
+
+; Return zero on an allocation or invariant failure. Only the operation loop
+; and result stores are timed. The caller checks every result after return.
+define i64 @bench_strings(ptr(%Str) %keys, ptr(%Str) %stream, ptr(i64) %ids, i64 %count, i64 %unique, i64 %mode, ptr(i64) %cap) {
+	~set: %StringSet = zeroinitializer
+	~arena: %Arena = zeroinitializer
+	&defer @arena.destroy(~arena)
+	&defer @string_set.destroy(~set)
+	~i: i64 = 0
+	; Lookups start from the same fully populated borrowed index.
+	&if icmp eq i64 %mode, 2 {
+		&while icmp ult i64 ~i, %unique {
+			&if icmp ne i64 &(@string_set.insert(~set, %keys[~i])), ~i { &ret 0 }
+			~i = add i64 ~i, 1
+		}
+	}
+	~i = 0
+	%start = @bench_clock()
+	&while icmp ult i64 ~i, %count {
+		&if icmp eq i64 %mode, 0 {
+			%ids[~i] = @string_set.insert(~set, %stream[~i])
+		} &else &if icmp eq i64 %mode, 1 {
+			%ids[~i] = @string_set.intern(~set, ~arena, %stream[~i])
+		} &else {
+			%ids[~i] = @index.find(~set/index, %stream[~i])
+		}
+		~i = add i64 ~i, 1
+	}
+	%elapsed = sub i64 &(@bench_clock()), %start
+	; Verify dense order and backing ownership independently of returned IDs.
+	&if icmp ne i64 ~set/items/len, %unique { &ret 0 }
+	&if icmp ne i64 ~set/index/len, %unique { &ret 0 }
+	%cap[] = ~set/index/cap
+	~i = 0
+	&while icmp ult i64 ~i, %unique {
+		%stored = ~set/items/data[~i]
+		&if !@str.equal(%stored, %keys[~i]) { &ret 0 }
+		%copied = icmp ne ptr %stored/data, %keys[~i]/data
+		&if xor i1 %copied, &(icmp eq i64 %mode, 1) { &ret 0 }
+		&if icmp ne i64 &(@index.find(~set/index, %keys[~i])), ~i { &ret 0 }
+		~i = add i64 ~i, 1
+	}
+	&ret %elapsed
+}
+
+; Odd multiplication permutes the low bits of consecutive integer keys.
+define private i64 @number_hash(i64 %key) { &ret mul i64 %key, 2654435761 }
+define private i1 @number_equal(i64 %a, i64 %b) { &ret icmp eq i64 %a, %b }
+&impl %Key for i64 { hash = @number_hash, equal = @number_equal }
+
+; Use the same fresh growth counts for the generic integer control.
+define i64 @bench_numbers(ptr(i64) %keys, ptr(i64) %ids, i64 %count, ptr(i64) %cap) {
+	~set: %Set(i64) = zeroinitializer
+	&defer @set.destroy(~set)
+	~i: i64 = 0
+	%start = @bench_clock()
+	&while icmp ult i64 ~i, %count {
+		&if %added = @set.insert(~set, %keys[~i]) {
+			%ids[~i] = select i1 %added, i64 ~i, i64 -1
+		} &else { &ret 0 }
+		~i = add i64 ~i, 1
+	}
+	%elapsed = sub i64 &(@bench_clock()), %start
+	&if icmp ne i64 ~set/index/len, %count { &ret 0 }
+	%cap[] = ~set/index/cap
+	~i = 0
+	&while icmp ult i64 ~i, %count {
+		&if icmp ne i64 ~set/data[~i], %keys[~i] { &ret 0 }
+		&if !@set.contains(~set, %keys[~i]) { &ret 0 }
+		~i = add i64 ~i, 1
+	}
+	&ret %elapsed
+}
