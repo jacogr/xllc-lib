@@ -1,11 +1,13 @@
 <!--
-Copyright (c) 2026 xllc contributors
+Copyright (c) 2026, 2027 xllc contributors
 SPDX-License-Identifier: MIT OR Apache-2.0
 -->
 
 # xllc-lib
 
 Source libraries for [xllc](https://github.com/jacogr/xllc).
+
+The [cheat sheet](CHEATSHEET.md) has 22 runnable examples, from slicing bytes to looking up keys in a map.
 
 ## Counted bytes
 
