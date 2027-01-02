@@ -1,4 +1,4 @@
-; Copyright (c) 2026 xllc contributors
+; Copyright (c) 2026, 2027 xllc contributors
 ; SPDX-License-Identifier: MIT OR Apache-2.0
 
 &import "../array.xlls" { @array.reserve }
@@ -73,12 +73,12 @@ define<K, V> void @map.destroy(&ref(invalidate) %Map(K, V) ~map) {
 
 &cfg(test) {
 	&import "../size.xlls" { &Size.Max }
-	&import "../str.xlls" { %Str, @str.hash, @str.equal }
+	&import "../str.xlls" { %Str }
+	&import "../key/str.xlls" {}
 
 	define private i64 @map.collision(i64 %key) { &ret 15 }
 	define private i1 @map.equal(i64 %a, i64 %b) { &ret icmp eq i64 %a, %b }
 	&impl %Key for i64 { hash = @map.collision, equal = @map.equal }
-	&impl %Key for %Str { hash = @str.hash, equal = @str.equal }
 	%WideValue = &struct { data: <32 x i32> }
 }
 

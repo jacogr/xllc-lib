@@ -579,20 +579,32 @@ Both modules use caller storage without allocation or a trailing NUL.
   starts the digits in the range `[index, 20)`. Zero writes one digit
   at index 19. Earlier bytes remain unchanged.
 
+## Collection keys
+
+Use an empty import to bring a shared `%Key` implementation into scope.
+Multiple files can import the same implementation.
+
+| Key | Import | Behaviour |
+| --- | --- | --- |
+| `i32` | [`&import <lib:key/i32> {}`](lib/key/i32.xlls) | Hash and compare all 32 bits. |
+| `%Str` | [`&import <lib:key/str> {}`](lib/key/str.xlls) | Hash and compare the bytes. Keep them live and immutable. |
+
+Import `%Str` separately from `<lib:str>` to name the type.
+`%Str` aliases `%Bytes`, so both use the same implementation. If you supply
+your own implementation, omit the corresponding provider throughout the
+program. [Distinct types](#looking-up-integer-keys) opt in separately.
+
 ## Insertion-ordered set
 
 Import [`lib/collections/set.xlls`](lib/collections/set.xlls) with libc
 bindings. A zeroed `%Set(K)` owns its dense key array and index. Use
-shallow-copyable keys with a stable [`%Key` implementation](#looking-up-integer-keys).
+shallow-copyable keys with a stable [`%Key` implementation](#collection-keys).
 Keep any referenced backing live, immutable and separate from movable set
 storage. Treat the fields as internal and avoid copying a live set.
 
 ```llvm
 &import "../lib/collections/set.xlls" { %Set, @set.insert, @set.contains, @set.view, @set.destroy }
-&import "../lib/key.xlls" { %Key }
-&import "../lib/integer.xlls" { @i32.hash, @i32.equal }
-
-&impl %Key for i32 { hash = @i32.hash, equal = @i32.equal }
+&import "../lib/key/i32.xlls" {}
 
 define !i1 @example() {
     ~set: %Set(i32) = zeroinitializer
@@ -631,10 +643,7 @@ both arrays. Treat the fields as internal and avoid copying a live map.
 
 ```llvm
 &import "../lib/collections/map.xlls" { %Map, @map.put, @map.get, @map.view, @map.destroy }
-&import "../lib/key.xlls" { %Key }
-&import "../lib/integer.xlls" { @i32.hash, @i32.equal }
-
-&impl %Key for i32 { hash = @i32.hash, equal = @i32.equal }
+&import "../lib/key/i32.xlls" {}
 
 define !i1 @example() {
     ~map: %Map(i32, i64) = zeroinitializer

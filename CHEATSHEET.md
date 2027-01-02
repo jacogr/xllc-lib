@@ -325,11 +325,11 @@ Reserve room for extra elements. Increase the length only after writing them. [R
 
 ### Insert a unique key
 
+The empty import selects a [key implementation](README.md#collection-keys) without adding names.
+
 ```llvm
 &import <lib:collections/set> { %Set, @set.insert, @set.destroy }
-&import <lib:key> { %Key }
-&import <lib:integer> { @i32.hash, @i32.equal }
-&impl %Key for i32 { hash = @i32.hash, equal = @i32.equal }
+&import <lib:key/i32> {}
 
 &test "ignore a duplicate" {
     ~set: %Set(i32) = zeroinitializer
@@ -348,19 +348,18 @@ A successful insert returns false for a duplicate. Allocation failure propagates
 
 ```llvm
 &import <lib:collections/map> { %Map, @map.put, @map.get, @map.destroy }
-&import <lib:key> { %Key }
-&import <lib:integer> { @i32.hash, @i32.equal }
-&impl %Key for i32 { hash = @i32.hash, equal = @i32.equal }
+&import <lib:str> { %Str }
+&import <lib:key/str> {}
 
 &test "zero is a value" {
-    ~map: %Map(i32, i64) = zeroinitializer
+    ~map: %Map(%Str, i64) = zeroinitializer
     &defer @map.destroy(~map)
-    ~key: i32 = 7
+    ~key: %Str = &s"count"
     %added = &try ~map.put(~key, 0)
     &try %added
     %value = &try ~map.get(~key)
     &try icmp eq i64 %value, 0
-    ~key = 8
+    ~key = &s"missing"
     &try(none) ~map.get(~key)
 }
 ```
