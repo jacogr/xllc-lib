@@ -1,4 +1,4 @@
-# Copyright (c) 2026 xllc contributors
+# Copyright (c) 2026, 2027 xllc contributors
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
 XLLC ?= xllc
@@ -102,8 +102,8 @@ test-crypto-variants: version
 		done; \
 	done
 
-.PHONY: bench bench-ed25519 bench-blake2b bench-blake3 bench-fnv1a64 bench-sha256 bench-sha512 bench-keccak
-bench: bench-ed25519 bench-blake2b bench-blake3 bench-fnv1a64 bench-sha256 bench-sha512 bench-keccak
+.PHONY: bench bench-collections bench-ed25519 bench-blake2b bench-blake3 bench-fnv1a64 bench-sha256 bench-sha512 bench-keccak
+bench: bench-collections bench-ed25519 bench-blake2b bench-blake3 bench-fnv1a64 bench-sha256 bench-sha512 bench-keccak
 
 bench-ed25519: version
 	XLLC="$(XLLC)" LLVM_BINDINGS_DIR="$(LLVM_BINDINGS_DIR)" bash bench/ed25519/measure.sh
@@ -119,3 +119,6 @@ bench-fnv1a64: version
 
 bench-sha256 bench-sha512 bench-keccak: version
 	XLLC="$(XLLC)" LLVM_BINDINGS_DIR="$(LLVM_BINDINGS_DIR)" bash bench/digest/measure.sh $(@:bench-%=%)
+
+bench-collections: version
+	XLLC="$(XLLC)" BINDINGS_DIR="$(BINDINGS_DIR)" bash bench/collections/measure.sh
