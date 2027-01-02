@@ -141,7 +141,7 @@ jobs:
       - *download
       - *tools
       - *bindings
-      - name: Run benchmarks
+      - name: Temporary matched collection experiment only
         run: |
-          make bench BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc" LLVM_BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/llvm"
-          cat build/bench/*/summary.md >> "$GITHUB_STEP_SUMMARY"
+          BINDINGS_DIR="$PWD/build/xllc-bindings/bindings/libc" bash bench/collections/layout.sh
+          cat build/layout/summary.md >> "$GITHUB_STEP_SUMMARY"
