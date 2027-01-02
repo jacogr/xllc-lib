@@ -1,0 +1,7 @@
+; Copyright (c) 2026, 2027 xllc contributors
+; SPDX-License-Identifier: MIT OR Apache-2.0
+
+&import "../key.xlls" { %Key }
+&import "../str.xlls" { %Str, @str.hash, @str.equal }
+
+&impl %Key for %Str { hash = @str.hash, equal = @str.equal }
